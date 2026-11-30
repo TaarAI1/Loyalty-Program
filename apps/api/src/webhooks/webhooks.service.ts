@@ -185,11 +185,11 @@ export class WebhooksService {
     // Send registration WhatsApp message
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (waConfig?.apiUrl && waConfig.templatePointsEarned) {
+      if (waConfig?.apiUrl && (waConfig.templatePointsEarned || waConfig.apiProvider === 'waha')) {
         const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
         await this.queue.enqueueWhatsApp({
           to: phone,
-          templateName: waConfig.templatePointsEarned,
+          templateName: waConfig.templatePointsEarned || 'registration',
           customerName: customer.name,
           vars: {
             order_no_1:        waConfig.regVarOrderNo1    ?? '',

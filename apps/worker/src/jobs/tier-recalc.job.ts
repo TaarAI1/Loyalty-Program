@@ -68,12 +68,12 @@ export class TierRecalcJob {
 
         if (isUpgrade) {
           upgraded++;
-          if (config?.apiUrl && config.templateTierUpgrade) {
+          if (config?.apiUrl && (config.templateTierUpgrade || config.apiProvider === 'waha')) {
             try {
               const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
               await this.whatsapp.send({
                 to: phone,
-                templateName: config.templateTierUpgrade,
+                templateName: config.templateTierUpgrade || 'tier_upgrade',
                 customerName: customer.name,
                 vars: {
                   tier: correctTier.name,

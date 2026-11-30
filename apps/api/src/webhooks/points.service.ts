@@ -311,11 +311,11 @@ export class PointsService {
     if (result.isNewCustomer) {
       try {
         const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-        if (waConfig?.apiUrl && waConfig.templatePointsEarned) {
+        if (waConfig?.apiUrl && (waConfig.templatePointsEarned || waConfig.apiProvider === 'waha')) {
           const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
           await this.queue.enqueueWhatsApp({
             to: phone,
-            templateName: waConfig.templatePointsEarned,
+            templateName: waConfig.templatePointsEarned || 'registration',
             customerName: result.customer.name,
             vars: {
               order_no_1:        waConfig.regVarOrderNo1    ?? '',
@@ -334,14 +334,14 @@ export class PointsService {
     // Enqueue transaction WhatsApp notification
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (waConfig?.apiUrl && waConfig.templateTierUpgrade) {
+      if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || waConfig.apiProvider === 'waha')) {
         const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
         const webBaseUrl = process.env.WEB_BASE_URL ?? 'https://loyaltyplus.myomniconnect.net';
         const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
         const surveyUrl  = `${webBaseUrl}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
         await this.queue.enqueueWhatsApp({
           to: phone,
-          templateName: waConfig.templateTierUpgrade,
+          templateName: waConfig.templateTierUpgrade || 'transaction',
           customerName: result.customer.name,
           vars: {
             sms_invoice:     String(result.transaction.saleAmount  || 0),
@@ -513,12 +513,12 @@ export class PointsService {
     tierName: string,
   ) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || !config.templatePointsEarned) return;
+    if (!config?.apiUrl || (!config.templatePointsEarned && config.apiProvider !== 'waha')) return;
 
     const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
     await this.queue.enqueueWhatsApp({
       to: phone,
-      templateName: config.templatePointsEarned,
+      templateName: config.templatePointsEarned || 'points_earned',
       customerName: customer.name,
       vars: {
         points_earned: String(pointsEarned),
@@ -535,12 +535,12 @@ export class PointsService {
     newTierName: string,
   ) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || !config.templateTierUpgrade) return;
+    if (!config?.apiUrl || (!config.templateTierUpgrade && config.apiProvider !== 'waha')) return;
 
     const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
     await this.queue.enqueueWhatsApp({
       to: phone,
-      templateName: config.templateTierUpgrade,
+      templateName: config.templateTierUpgrade || 'tier_upgrade',
       customerName: customer.name,
       vars: {
         tier: newTierName,

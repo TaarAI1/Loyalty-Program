@@ -396,9 +396,11 @@ function WhatsAppTab() {
   });
 
   const [form, setForm] = useState({
+    apiProvider: 'waha',
     apiUrl: '',
     apiKey: '',
     csrfToken: '',
+    sessionName: 'Taar_Consulting',
     templateExpiry: '',
     templateBirthday: '',
     templatePointsEarned: '',
@@ -412,9 +414,11 @@ function WhatsAppTab() {
     if (!config) return;
     const c = config as Record<string, unknown>;
     setForm({
+      apiProvider:          (c.apiProvider          as string)  ?? 'waha',
       apiUrl:               (c.apiUrl               as string)  ?? '',
       apiKey:               (c.apiKey               as string)  ?? '',
       csrfToken:            (c.csrfToken            as string)  ?? '',
+      sessionName:          (c.sessionName          as string)  ?? 'Taar_Consulting',
       templateExpiry:       (c.templateExpiry        as string)  ?? '',
       templateBirthday:     (c.templateBirthday      as string)  ?? '',
       templatePointsEarned: (c.templatePointsEarned  as string)  ?? '',
@@ -434,7 +438,9 @@ function WhatsAppTab() {
   const updateMutation = useMutation({
     mutationFn: () => {
       const updateData: Record<string, unknown> = {
+        apiProvider: form.apiProvider || 'waha',
         apiUrl: form.apiUrl || undefined,
+        sessionName: form.sessionName || 'Taar_Consulting',
         templateExpiry: form.templateExpiry || undefined,
         templateBirthday: form.templateBirthday || undefined,
         templatePointsEarned: form.templatePointsEarned || undefined,
@@ -494,14 +500,47 @@ function WhatsAppTab() {
           <CardTitle>WhatsApp API Settings</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label>Provider</Label>
+              <select
+                className="w-full h-9 rounded-xl border-2 border-[#D0DCE6] bg-[#F5F7FA] px-3 text-sm font-medium text-[#000820] focus:outline-none focus:border-[#B9EB32]"
+                value={form.apiProvider}
+                onChange={(e) => setForm((f) => ({ ...f, apiProvider: e.target.value }))}
+              >
+                <option value="waha">WAHA (Railway)</option>
+                <option value="wati">WATI</option>
+                <option value="meta">Meta</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label>Session Name {form.apiProvider === 'waha' ? '(WAHA)' : '(optional)'}</Label>
+              <Input
+                placeholder="Taar_Consulting"
+                value={form.sessionName}
+                onChange={(e) => setForm((f) => ({ ...f, sessionName: e.target.value }))}
+                disabled={form.apiProvider !== 'waha'}
+              />
+            </div>
+          </div>
+
           {/* API URL */}
           <div className="space-y-1">
             <Label>WhatsApp API URL</Label>
             <Input
-              placeholder={(displayConfig as Record<string, string>).apiUrl ?? 'https://...'}
+              placeholder={
+                form.apiProvider === 'waha'
+                  ? 'https://waha-production-daa9111d.up.railway.app'
+                  : ((displayConfig as Record<string, string>).apiUrl ?? 'https://...')
+              }
               value={form.apiUrl}
               onChange={(e) => setForm((f) => ({ ...f, apiUrl: e.target.value }))}
             />
+            {form.apiProvider === 'waha' && (
+              <p className="text-[11px] text-muted-foreground">
+                Base URL is enough — Loyalty Plus appends <code>/api/sendText</code> automatically.
+              </p>
+            )}
           </div>
 
           {/* Accept header — hardcoded, read-only */}
@@ -509,12 +548,16 @@ function WhatsAppTab() {
             <Label>Header</Label>
             <div className="flex items-center gap-2 px-3 py-2 bg-muted rounded-md border border-border">
               <AlertCircle className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
-              <code className="text-xs text-muted-foreground">accept: application/json</code>
+              <code className="text-xs text-muted-foreground">
+                {form.apiProvider === 'waha'
+                  ? 'Content-Type: application/json · X-Api-Key'
+                  : 'accept: application/json · X-Api-Key · X-CSRFTOKEN'}
+              </code>
               <span className="ml-auto text-[11px] text-muted-foreground">(hardcoded)</span>
             </div>
           </div>
 
-          {/* X-Api-Key + X-CSRFTOKEN */}
+          {/* X-Api-Key + optional CSRF */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
               <Label>X-Api-Key</Label>
@@ -524,18 +567,22 @@ function WhatsAppTab() {
                 onChange={(e) => setForm((f) => ({ ...f, apiKey: e.target.value }))}
               />
             </div>
-            <div className="space-y-1">
-              <Label>X-CSRFTOKEN</Label>
-              <Input
-                placeholder="Enter CSRF token..."
-                value={form.csrfToken}
-                onChange={(e) => setForm((f) => ({ ...f, csrfToken: e.target.value }))}
-              />
-            </div>
+            {form.apiProvider !== 'waha' && (
+              <div className="space-y-1">
+                <Label>X-CSRFTOKEN</Label>
+                <Input
+                  placeholder="Enter CSRF token..."
+                  value={form.csrfToken}
+                  onChange={(e) => setForm((f) => ({ ...f, csrfToken: e.target.value }))}
+                />
+              </div>
+            )}
           </div>
 
           <div>
-            <h4 className="text-sm font-medium mb-3">Message Templates</h4>
+            <h4 className="text-sm font-medium mb-3">
+              {form.apiProvider === 'waha' ? 'Message Templates (optional text with {{vars}})' : 'Message Templates'}
+            </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {[
                 { key: 'templatePointsEarned', label: 'Registration', current: displayConfig.templatePointsEarned },
@@ -543,11 +590,16 @@ function WhatsAppTab() {
                 { key: 'templateOtp', label: 'OTP Verification', current: displayConfig.templateOtp },
                 { key: 'templateBirthday', label: 'Birthday', current: displayConfig.templateBirthday },
                 { key: 'templateOtpRedemption', label: 'Points Redemption OTP', current: displayConfig.templateOtpRedemption },
+                { key: 'templateExpiry', label: 'Points Expiry', current: displayConfig.templateExpiry },
               ].map(({ key, label, current }) => (
                 <div key={key} className="space-y-1">
                   <Label>{label} Template</Label>
                   <Input
-                    placeholder={current ?? `template_name`}
+                    placeholder={
+                      form.apiProvider === 'waha'
+                        ? (current as string) || 'Optional — leave blank for default text'
+                        : (current as string) ?? 'template_name'
+                    }
                     value={(form as unknown as Record<string, string>)[key] ?? ''}
                     onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
                   />

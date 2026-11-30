@@ -3,7 +3,14 @@ import axios from 'axios';
 import * as crypto from 'crypto';
 import FormData from 'form-data';
 import { PrismaService } from '../prisma/prisma.service';
-import { WhatsAppJobPayload } from '@loyalty/shared';
+import {
+  WhatsAppJobPayload,
+  isWahaProvider,
+  toWahaChatId,
+  resolveWahaSendTextUrl,
+  buildWahaText,
+  WAHA_DEFAULT_SESSION,
+} from '@loyalty/shared';
 
 const ALGORITHM = 'aes-256-gcm';
 
@@ -16,14 +23,20 @@ export class WhatsAppService {
   async send(payload: WhatsAppJobPayload): Promise<void> {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
 
-    if (!config?.apiUrl || !config.apiKey || !config.csrfToken) {
+    if (!config?.apiUrl || !config.apiKey) {
       this.logger.warn('WhatsApp not configured or disabled — skipping send');
       await this.logNotification(payload, 'skipped', 'WhatsApp not configured');
       return;
     }
 
+    const useWaha = isWahaProvider(config.apiProvider);
+    if (!useWaha && !config.csrfToken) {
+      this.logger.warn('WhatsApp CSRF token missing for non-WAHA provider — skipping send');
+      await this.logNotification(payload, 'skipped', 'WhatsApp CSRF token not configured');
+      return;
+    }
+
     const apiKey = this.decrypt(config.apiKey);
-    const csrf   = this.decrypt(config.csrfToken);
 
     const rawVars = payload.vars ?? {};
     const safeVars: Record<string, string> = {};
@@ -31,25 +44,114 @@ export class WhatsAppService {
       safeVars[k] = v || 'N/A';
     }
 
+    if (useWaha) {
+      await this.sendViaWaha(config, apiKey, payload, safeVars);
+      return;
+    }
+
+    await this.sendViaWati(config, apiKey, payload, safeVars);
+  }
+
+  private async sendViaWaha(
+    config: { apiUrl: string | null; sessionName: string | null },
+    apiKey: string,
+    payload: WhatsAppJobPayload,
+    safeVars: Record<string, string>,
+  ) {
+    const session = (config.sessionName?.trim() || WAHA_DEFAULT_SESSION);
+    const chatId = toWahaChatId(payload.to);
+    const text = buildWahaText({
+      notificationType: payload.notificationType,
+      templateName: payload.templateName,
+      customerName: payload.customerName,
+      vars: safeVars,
+    });
+    const sendUrl = resolveWahaSendTextUrl(config.apiUrl!);
+
     this.logger.debug(
-      { to: payload.to, template: payload.templateName, vars: safeVars },
-      'Sending WhatsApp — vars payload',
+      { provider: 'waha', session, chatId, template: payload.templateName },
+      'Sending WhatsApp via WAHA',
+    );
+
+    const startMs = Date.now();
+    try {
+      await axios.post(
+        sendUrl,
+        { session, chatId, text },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            accept: 'application/json',
+            'X-Api-Key': apiKey,
+          },
+          timeout: 15000,
+        },
+      );
+
+      const duration = Date.now() - startMs;
+      this.logger.log(
+        {
+          channel: 'whatsapp',
+          provider: 'waha',
+          session,
+          chatId,
+          template: payload.templateName,
+          durationMs: duration,
+          status: 'sent',
+        },
+        'WhatsApp message sent via WAHA',
+      );
+      await this.logNotification(payload, 'sent');
+    } catch (err) {
+      const duration = Date.now() - startMs;
+      const errorMsg = axios.isAxiosError(err)
+        ? `${err.response?.status}: ${JSON.stringify(err.response?.data)}`
+        : String(err);
+
+      this.logger.error(
+        {
+          channel: 'whatsapp',
+          provider: 'waha',
+          session,
+          chatId,
+          template: payload.templateName,
+          durationMs: duration,
+          error: errorMsg,
+        },
+        'WhatsApp WAHA send failed',
+      );
+      await this.logNotification(payload, 'failed', errorMsg);
+      throw err;
+    }
+  }
+
+  private async sendViaWati(
+    config: { apiUrl: string | null; csrfToken: string | null },
+    apiKey: string,
+    payload: WhatsAppJobPayload,
+    safeVars: Record<string, string>,
+  ) {
+    const csrf = this.decrypt(config.csrfToken!);
+
+    this.logger.debug(
+      { provider: 'wati', to: payload.to, template: payload.templateName, vars: safeVars },
+      'Sending WhatsApp via WATI',
     );
 
     const form = new FormData();
-    form.append('customer_name',  payload.customerName);
-    form.append('phone_number',   payload.to);
-    form.append('template_name',  payload.templateName);
+    form.append('customer_name', payload.customerName);
+    form.append('phone_number', payload.to);
+    form.append('template_name', payload.templateName);
     form.append('vars', JSON.stringify(safeVars));
 
-    const apiUrl = config.apiUrl.endsWith('/') ? config.apiUrl : `${config.apiUrl}/`;
+    const apiUrl = config.apiUrl!.endsWith('/') ? config.apiUrl! : `${config.apiUrl}/`;
     const startMs = Date.now();
     try {
       await axios.post(apiUrl, form, {
         headers: {
           ...form.getHeaders(),
-          accept:        'application/json',
-          'X-Api-Key':   apiKey,
+          accept: 'application/json',
+          'X-Api-Key': apiKey,
           'X-CSRFTOKEN': csrf,
         },
         timeout: 15000,
@@ -59,6 +161,7 @@ export class WhatsAppService {
       this.logger.log(
         {
           channel: 'whatsapp',
+          provider: 'wati',
           to: payload.to,
           template: payload.templateName,
           durationMs: duration,
@@ -77,6 +180,7 @@ export class WhatsAppService {
       this.logger.error(
         {
           channel: 'whatsapp',
+          provider: 'wati',
           to: payload.to,
           template: payload.templateName,
           durationMs: duration,
@@ -110,7 +214,6 @@ export class WhatsAppService {
   }
 
   private async logNotification(payload: WhatsAppJobPayload, status: string, errorMessage?: string) {
-    // On resend, update the existing log row instead of creating a duplicate
     if (payload.existingLogId) {
       await this.prisma.notificationLog.update({
         where: { id: BigInt(payload.existingLogId) },

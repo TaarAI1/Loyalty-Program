@@ -6,7 +6,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionService } from './encryption.service';
 import { QueueService } from '../queue/queue.service';
 import { OracleService } from '../oracle/oracle.service';
-import { formatPhoneNumber } from '@loyalty/shared';
+import {
+  formatPhoneNumber,
+  isWahaProvider,
+  toWahaChatId,
+  resolveWahaSendTextUrl,
+  buildWahaText,
+  buildWahaReceiptText,
+  WAHA_DEFAULT_SESSION,
+} from '@loyalty/shared';
 
 @Injectable()
 export class ConfigurationService {
@@ -95,10 +103,13 @@ export class ConfigurationService {
       templatePointsEarned?: string;
       templateTierUpgrade?: string;
       templateOtp?: string;
+      templateOtpRedemption?: string;
       isActive?: boolean;
+      apiProvider?: string;
       apiUrl?: string;
       apiKey?: string;
       csrfToken?: string;
+      sessionName?: string;
       birthdayVarOrder?: string;
       birthdayVarDispatched?: string;
       regVarOrderNo1?: string;
@@ -119,6 +130,12 @@ export class ConfigurationService {
     if (data.apiUrl) {
       updateData['apiUrl'] = data.apiUrl.trim();
     }
+    if (data.apiProvider) {
+      updateData['apiProvider'] = data.apiProvider.trim().toLowerCase();
+    }
+    if (data.sessionName !== undefined) {
+      updateData['sessionName'] = data.sessionName?.trim() || null;
+    }
 
     await this.prisma.whatsappConfig.upsert({
       where: { id: 1 },
@@ -136,33 +153,108 @@ export class ConfigurationService {
     return { success: true };
   }
 
+  private assertWhatsAppSendConfig(config: {
+    apiUrl: string | null;
+    apiKey: string | null;
+    csrfToken: string | null;
+    apiProvider: string;
+  }, purpose: string) {
+    if (!config?.apiUrl || !config.apiKey) {
+      throw new BadRequestException(
+        `WhatsApp API URL and X-Api-Key must be configured before ${purpose}.`,
+      );
+    }
+    if (!isWahaProvider(config.apiProvider) && !config.csrfToken) {
+      throw new BadRequestException(
+        `WhatsApp X-CSRFTOKEN must be configured before ${purpose} (required for WATI/Meta).`,
+      );
+    }
+  }
+
+  private async sendWahaText(opts: {
+    apiUrl: string;
+    apiKey: string;
+    sessionName?: string | null;
+    phone: string;
+    text: string;
+    logContext: Record<string, unknown>;
+  }) {
+    const session = opts.sessionName?.trim() || WAHA_DEFAULT_SESSION;
+    const chatId = toWahaChatId(opts.phone);
+    const sendUrl = resolveWahaSendTextUrl(opts.apiUrl);
+    try {
+      await axios.post(
+        sendUrl,
+        { session, chatId, text: opts.text },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            accept: 'application/json',
+            'X-Api-Key': opts.apiKey,
+          },
+          timeout: 15000,
+        },
+      );
+    } catch (err) {
+      const msg = axios.isAxiosError(err)
+        ? `WAHA API error ${err.response?.status}: ${JSON.stringify(err.response?.data)}`
+        : String(err);
+      throw new BadRequestException(msg);
+    }
+    this.logger.log(
+      { provider: 'waha', session, chatId, ...opts.logContext },
+      'WhatsApp sent via WAHA',
+    );
+    return { session, chatId };
+  }
+
   async testWhatsApp(to: string, templateName: string) {
     const phone = formatPhoneNumber(to);
-
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1 } });
-    if (!config?.apiUrl || !config.apiKey || !config.csrfToken) {
-      throw new BadRequestException('WhatsApp API URL, X-Api-Key and X-CSRFTOKEN must be configured before sending a test.');
+    if (!config) throw new BadRequestException('WhatsApp config not found.');
+    this.assertWhatsAppSendConfig(config, 'sending a test');
+
+    const apiKey = this.encryption.decrypt(config.apiKey!);
+
+    if (isWahaProvider(config.apiProvider)) {
+      const text = buildWahaText({
+        notificationType: 'test',
+        templateName,
+        configuredTemplate: templateName,
+        customerName: 'Test User',
+        vars: {
+          order_number: config.birthdayVarOrder ?? '',
+          dispatched_order: config.birthdayVarDispatched ?? '',
+        },
+      });
+      await this.sendWahaText({
+        apiUrl: config.apiUrl!,
+        apiKey,
+        sessionName: config.sessionName,
+        phone,
+        text,
+        logContext: { templateName },
+      });
+      return { success: true, message: `Test message sent to ${phone}` };
     }
 
-    const apiKey = this.encryption.decrypt(config.apiKey);
-    const csrf   = this.encryption.decrypt(config.csrfToken);
-
+    const csrf = this.encryption.decrypt(config.csrfToken!);
     const form = new FormData();
-    form.append('customer_name',  'Test User');
-    form.append('phone_number',   phone);
-    form.append('template_name',  templateName);
+    form.append('customer_name', 'Test User');
+    form.append('phone_number', phone);
+    form.append('template_name', templateName);
     form.append('vars', JSON.stringify({
-      order_number:     config.birthdayVarOrder      ?? '',
+      order_number: config.birthdayVarOrder ?? '',
       dispatched_order: config.birthdayVarDispatched ?? '',
     }));
 
     try {
-      const apiUrl = config.apiUrl.endsWith('/') ? config.apiUrl : `${config.apiUrl}/`;
+      const apiUrl = config.apiUrl!.endsWith('/') ? config.apiUrl! : `${config.apiUrl}/`;
       await axios.post(apiUrl, form, {
         headers: {
           ...form.getHeaders(),
-          accept:        'application/json',
-          'X-Api-Key':   apiKey,
+          accept: 'application/json',
+          'X-Api-Key': apiKey,
           'X-CSRFTOKEN': csrf,
         },
         timeout: 15000,
@@ -180,30 +272,51 @@ export class ConfigurationService {
 
   async sendOtp(to: string, code: string, customerName?: string) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || !config.apiKey || !config.csrfToken) {
-      throw new BadRequestException('WhatsApp API URL, X-Api-Key and X-CSRFTOKEN must be configured before sending OTP.');
-    }
-    if (!config.templateOtp) {
-      throw new BadRequestException('OTP WhatsApp template not configured. Set it in Configuration → WhatsApp → OTP Verification Template.');
+    if (!config) throw new BadRequestException('WhatsApp config not found or inactive.');
+    this.assertWhatsAppSendConfig(config, 'sending OTP');
+
+    if (!isWahaProvider(config.apiProvider) && !config.templateOtp) {
+      throw new BadRequestException(
+        'OTP WhatsApp template not configured. Set it in Configuration → WhatsApp → OTP Verification Template.',
+      );
     }
 
     const phone = formatPhoneNumber(to);
-    const apiKey = this.encryption.decrypt(config.apiKey);
-    const csrf   = this.encryption.decrypt(config.csrfToken);
+    const apiKey = this.encryption.decrypt(config.apiKey!);
 
+    if (isWahaProvider(config.apiProvider)) {
+      const text = buildWahaText({
+        notificationType: 'otp',
+        templateName: config.templateOtp ?? undefined,
+        configuredTemplate: config.templateOtp,
+        customerName: customerName || 'Customer',
+        vars: { code, body_1: code, url_1: code },
+      });
+      await this.sendWahaText({
+        apiUrl: config.apiUrl!,
+        apiKey,
+        sessionName: config.sessionName,
+        phone,
+        text,
+        logContext: { type: 'otp' },
+      });
+      return { success: true, sentTo: phone };
+    }
+
+    const csrf = this.encryption.decrypt(config.csrfToken!);
     const form = new FormData();
-    form.append('customer_name',  customerName || 'Customer');
-    form.append('phone_number',   phone);
-    form.append('template_name',  config.templateOtp);
+    form.append('customer_name', customerName || 'Customer');
+    form.append('phone_number', phone);
+    form.append('template_name', config.templateOtp!);
     form.append('vars', JSON.stringify({ body_1: code, url_1: code }));
 
     try {
-      const apiUrl = config.apiUrl.endsWith('/') ? config.apiUrl : `${config.apiUrl}/`;
+      const apiUrl = config.apiUrl!.endsWith('/') ? config.apiUrl! : `${config.apiUrl}/`;
       await axios.post(apiUrl, form, {
         headers: {
           ...form.getHeaders(),
-          accept:        'application/json',
-          'X-Api-Key':   apiKey,
+          accept: 'application/json',
+          'X-Api-Key': apiKey,
           'X-CSRFTOKEN': csrf,
         },
         timeout: 15000,
@@ -221,30 +334,51 @@ export class ConfigurationService {
 
   async sendRedemptionOtp(to: string, code: string, customerName?: string) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || !config.apiKey || !config.csrfToken) {
-      throw new BadRequestException('WhatsApp API URL, X-Api-Key and X-CSRFTOKEN must be configured before sending OTP.');
-    }
-    if (!config.templateOtpRedemption) {
-      throw new BadRequestException('Redemption OTP WhatsApp template not configured. Set it in Configuration → WhatsApp → Points Redemption OTP Template.');
+    if (!config) throw new BadRequestException('WhatsApp config not found or inactive.');
+    this.assertWhatsAppSendConfig(config, 'sending OTP');
+
+    if (!isWahaProvider(config.apiProvider) && !config.templateOtpRedemption) {
+      throw new BadRequestException(
+        'Redemption OTP WhatsApp template not configured. Set it in Configuration → WhatsApp → Points Redemption OTP Template.',
+      );
     }
 
     const phone = formatPhoneNumber(to);
-    const apiKey = this.encryption.decrypt(config.apiKey);
-    const csrf   = this.encryption.decrypt(config.csrfToken);
+    const apiKey = this.encryption.decrypt(config.apiKey!);
 
+    if (isWahaProvider(config.apiProvider)) {
+      const text = buildWahaText({
+        notificationType: 'redemption_otp',
+        templateName: config.templateOtpRedemption ?? undefined,
+        configuredTemplate: config.templateOtpRedemption,
+        customerName: customerName || 'Customer',
+        vars: { code, body_1: code, url_1: code },
+      });
+      await this.sendWahaText({
+        apiUrl: config.apiUrl!,
+        apiKey,
+        sessionName: config.sessionName,
+        phone,
+        text,
+        logContext: { type: 'redemption_otp' },
+      });
+      return { success: true, sentTo: phone };
+    }
+
+    const csrf = this.encryption.decrypt(config.csrfToken!);
     const form = new FormData();
-    form.append('customer_name',  customerName || 'Customer');
-    form.append('phone_number',   phone);
-    form.append('template_name',  config.templateOtpRedemption);
+    form.append('customer_name', customerName || 'Customer');
+    form.append('phone_number', phone);
+    form.append('template_name', config.templateOtpRedemption!);
     form.append('vars', JSON.stringify({ body_1: code, url_1: code }));
 
     try {
-      const apiUrl = config.apiUrl.endsWith('/') ? config.apiUrl : `${config.apiUrl}/`;
+      const apiUrl = config.apiUrl!.endsWith('/') ? config.apiUrl! : `${config.apiUrl}/`;
       await axios.post(apiUrl, form, {
         headers: {
           ...form.getHeaders(),
-          accept:        'application/json',
-          'X-Api-Key':   apiKey,
+          accept: 'application/json',
+          'X-Api-Key': apiKey,
           'X-CSRFTOKEN': csrf,
         },
         timeout: 15000,
@@ -275,25 +409,33 @@ export class ConfigurationService {
     gross: number;
   }) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || !config.apiKey || !config.csrfToken) {
-      throw new BadRequestException('WhatsApp not configured. Set API URL, X-Api-Key and X-CSRFTOKEN in Configuration → WhatsApp.');
+    if (!config) throw new BadRequestException('WhatsApp config not found or inactive.');
+    this.assertWhatsAppSendConfig(config, 'sending a receipt');
+
+    const phone = formatPhoneNumber(data.to);
+    const apiKey = this.encryption.decrypt(config.apiKey!);
+
+    if (isWahaProvider(config.apiProvider)) {
+      const text = buildWahaReceiptText(data);
+      await this.sendWahaText({
+        apiUrl: config.apiUrl!,
+        apiKey,
+        sessionName: config.sessionName,
+        phone,
+        text,
+        logContext: { type: 'receipt', transactionNo: data.transactionNo },
+      });
+      return { success: true, sentTo: phone };
     }
 
-    const { formatPhoneNumber } = await import('@loyalty/shared');
-    const phone = formatPhoneNumber(data.to);
-
-    // 1. Generate PDF
+    // WATI document path
     const pdfBuffer = await this.buildReceiptPdf(data);
-
-    // 2. Extract WATI tenant ID from the stored apiUrl
-    //    e.g. https://live-mt-server.wati.io/354209/api/v1/sendTemplateMessage → 354209
-    const tenantMatch = config.apiUrl.match(/wati\.io\/(\d+)\//);
+    const tenantMatch = config.apiUrl!.match(/wati\.io\/(\d+)\//);
     if (!tenantMatch) {
       throw new BadRequestException('Could not parse WATI tenant ID from the configured API URL.');
     }
     const tenantId = tenantMatch[1];
-    const apiKey   = this.encryption.decrypt(config.apiKey);
-    const csrf     = this.encryption.decrypt(config.csrfToken);
+    const csrf = this.encryption.decrypt(config.csrfToken!);
 
     const form = new FormData();
     form.append('file', pdfBuffer, { filename: 'receipt.pdf', contentType: 'application/pdf' });

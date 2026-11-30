@@ -75,11 +75,11 @@ export class PointsExpiryJob {
     for (const row of expiringRows) {
       try {
         // WhatsApp warning only — email is sent on actual expiry, not during warnings
-        if (waConfig?.apiUrl && waConfig.templateExpiry) {
+        if (waConfig?.apiUrl && (waConfig.templateExpiry || waConfig.apiProvider === 'waha')) {
           const phone = formatPhoneNumber(row.customer.mobileNumber, row.customer.countryCode);
           await this.whatsapp.send({
             to: phone,
-            templateName: waConfig.templateExpiry,
+            templateName: waConfig.templateExpiry || 'points_expiry',
             customerName: row.customer.name,
             vars: {
               points:      String(row.pointsRemaining),

@@ -45,7 +45,7 @@ export class BirthdayJob {
 
           await this.whatsapp.send({
             to: phone,
-            templateName: 'birth_message_logo_opia',
+            templateName: waConfig?.templateBirthday || 'birthday',
             customerName: customer.name,
             vars: {
               order_number:     waConfig?.birthdayVarOrder      ?? '',

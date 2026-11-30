@@ -1,0 +1,136 @@
+/** WAHA (WhatsApp HTTP API) helpers for Loyalty Plus */
+
+export const WAHA_DEFAULT_SESSION = 'Taar_Consulting';
+
+export function isWahaProvider(apiProvider?: string | null): boolean {
+  return (apiProvider ?? '').toLowerCase() === 'waha';
+}
+
+/** Digits-only phone (with country code) → WAHA chatId */
+export function toWahaChatId(phone: string): string {
+  const digits = phone.replace(/[^0-9]/g, '');
+  return `${digits}@c.us`;
+}
+
+/**
+ * Resolve WAHA sendText URL from stored apiUrl.
+ * Accepts base URL or a full .../api/sendText URL.
+ */
+export function resolveWahaSendTextUrl(apiUrl: string): string {
+  const trimmed = apiUrl.trim().replace(/\/+$/, '');
+  if (/\/api\/sendText$/i.test(trimmed)) return trimmed;
+  if (/\/api$/i.test(trimmed)) return `${trimmed}/sendText`;
+  return `${trimmed}/api/sendText`;
+}
+
+export function interpolateTemplate(
+  template: string,
+  vars: Record<string, string>,
+): string {
+  return template.replace(/\{\{\s*([\w.]+)\s*\}\}|\{([\w.]+)\}/g, (_, a, b) => {
+    const key = (a || b) as string;
+    return vars[key] ?? '';
+  });
+}
+
+function looksLikeTextTemplate(value?: string | null): boolean {
+  if (!value) return false;
+  return /\{\{?\w+\}?\}/.test(value) || value.includes(' ') || value.length > 40;
+}
+
+export function buildWahaText(opts: {
+  notificationType?: string;
+  templateName?: string;
+  configuredTemplate?: string | null;
+  customerName?: string;
+  vars?: Record<string, string>;
+}): string {
+  const name = opts.customerName?.trim() || 'Customer';
+  const raw = opts.vars ?? {};
+  const vars: Record<string, string> = {
+    ...raw,
+    customer_name: name,
+    name,
+    code: raw.code || raw.body_1 || '',
+    body_1: raw.body_1 || raw.code || '',
+  };
+
+  const candidate = opts.configuredTemplate || opts.templateName;
+  if (looksLikeTextTemplate(candidate)) {
+    return interpolateTemplate(candidate!, vars).trim();
+  }
+
+  const type = (opts.notificationType ?? '').toLowerCase();
+
+  if (type === 'otp' || (type.includes('otp') && !type.includes('redemption'))) {
+    return `Your Loyalty Plus OTP is ${vars.code || 'N/A'}. It expires shortly. Do not share this code.`;
+  }
+  if (type === 'redemption_otp' || type.includes('redemption')) {
+    return `Your Loyalty Plus redemption OTP is ${vars.code || 'N/A'}. Do not share this code.`;
+  }
+  if (type === 'registration' || type === 'points_earned') {
+    return `Hi ${name}! Welcome to Loyalty Plus. We're glad to have you with us.`;
+  }
+  if (type === 'transaction') {
+    const amount = vars.sms_invoice || 'N/A';
+    const receipt = vars.sms_no || 'N/A';
+    const balance = vars.remaing_balance || vars.remaining_balance || 'N/A';
+    const survey = vars.survey_url ? `\nShare feedback: ${vars.survey_url}` : '';
+    return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}. Points balance: ${balance}.${survey}`;
+  }
+  if (type === 'birthday') {
+    return `Happy Birthday ${name}! Enjoy a special offer from Loyalty Plus.`;
+  }
+  if (type.startsWith('expiry_warning') || type === 'points_expiry') {
+    const points = vars.points || 'some';
+    const days = vars.days_ahead || vars.days || '';
+    const date = vars.expiry_date || '';
+    const when = days ? ` in ${days} day(s)` : '';
+    const on = date ? ` on ${date}` : '';
+    return `Hi ${name}, ${points} of your Loyalty Plus points expire${when}${on}. Redeem them soon!`;
+  }
+  if (type === 'points_expired') {
+    return `Hi ${name}, some of your Loyalty Plus points have expired. Keep shopping to earn more rewards.`;
+  }
+  if (type === 'tier_upgrade') {
+    return `Congratulations ${name}! You've been upgraded. Keep earning rewards with Loyalty Plus.`;
+  }
+  if (type === 'test' || type === 'manual') {
+    return `Hi ${name}, this is a test message from Loyalty Plus.`;
+  }
+
+  return `Hi ${name}, you have a new notification from Loyalty Plus.`;
+}
+
+export function buildWahaReceiptText(data: {
+  customerName?: string;
+  storeName?: string;
+  transactionNo?: string;
+  date?: string;
+  items: { name: string; qty: number; unitPrice: number; total: number }[];
+  subtotal: number;
+  discount?: number;
+  tax: number;
+  gross: number;
+}): string {
+  const name = data.customerName?.trim() || 'Valued Customer';
+  const store = data.storeName?.trim() || 'our store';
+  const lines = [
+    `Hi ${name}, thank you for shopping at ${store}!`,
+    data.transactionNo ? `Transaction: ${data.transactionNo}` : null,
+    data.date ? `Date: ${data.date}` : null,
+    '',
+    'Items:',
+    ...data.items.map(
+      (i) => `• ${i.name} x${i.qty} @ ${i.unitPrice.toFixed(2)} = ${i.total.toFixed(2)}`,
+    ),
+    '',
+    `Subtotal: ${data.subtotal.toFixed(2)}`,
+    data.discount ? `Discount: ${data.discount.toFixed(2)}` : null,
+    `Tax: ${data.tax.toFixed(2)}`,
+    `Total: ${data.gross.toFixed(2)}`,
+    '',
+    'We appreciate your business!',
+  ];
+  return lines.filter((l) => l !== null).join('\n');
+}

@@ -189,6 +189,7 @@ model WhatsappConfig {
   apiUrl                String?   @map("api_url")
   apiKey                String?   @map("api_key")
   csrfToken             String?   @map("csrf_token")
+  sessionName           String?   @map("session_name") @db.VarChar(100)
   birthdayVarOrder      String?   @map("birthday_var_order")
   birthdayVarDispatched String?   @map("birthday_var_dispatched")
   regVarOrderNo1        String?   @map("reg_var_order_no_1")
