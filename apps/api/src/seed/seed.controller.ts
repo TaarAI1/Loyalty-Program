@@ -18,4 +18,10 @@ export class SeedController {
   forceDemo() {
     return this.seedService.forceSeedDemo();
   }
+
+  /** Ensure 10 quiz questions + active web survey form exist (for WhatsApp survey_url). */
+  @Post('survey')
+  seedSurvey() {
+    return this.seedService.ensureWebSurveyForm(true);
+  }
 }

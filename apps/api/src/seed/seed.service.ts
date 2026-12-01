@@ -115,6 +115,11 @@ export class SeedService {
       const existing = await this.prisma.customer.count();
       if (existing > 0) {
         this.logger.log('SKIP_DEMO_SEED=1 — skipping demo customer seed');
+        try {
+          await this.ensureWebSurveyForm();
+        } catch (err) {
+          this.logger.error({ err }, 'ensureWebSurveyForm failed');
+        }
         return;
       }
       // Empty DB: still seed so new environments (e.g. AKMAL-DEV) get demo data
@@ -123,6 +128,7 @@ export class SeedService {
     try {
       await this.ensureTiers();
       await this.doSeedIfEmpty(force);
+      await this.ensureWebSurveyForm();
       this.lastSeedError = null;
       this.lastSeedAt = new Date().toISOString();
     } catch (err) {
@@ -137,6 +143,7 @@ export class SeedService {
   async forceSeedDemo() {
     await this.ensureTiers();
     await this.doSeedIfEmpty(true);
+    const survey = await this.ensureWebSurveyForm(true);
     this.lastSeedError = null;
     this.lastSeedAt = new Date().toISOString();
     const customers = await this.prisma.customer.count({
@@ -145,25 +152,110 @@ export class SeedService {
     const transactions = await this.prisma.transaction.count({
       where: { retailproTransactionId: { startsWith: 'SEED-' } },
     });
-    return { ok: true, customers, transactions, seededAt: this.lastSeedAt };
+    return { ok: true, customers, transactions, survey, seededAt: this.lastSeedAt };
+  }
+
+  /** Create 10 quiz questions + active web survey form if missing (or force recreate). */
+  async ensureWebSurveyForm(force = false) {
+    const active = await this.prisma.surveyForm.findFirst({
+      where: { type: 'web', status: 'active' },
+      include: { formQuestions: true },
+    });
+    if (active && !force && active.formQuestions.length > 0) {
+      this.logger.log({ formId: active.id, questions: active.formQuestions.length }, 'Active web survey already present');
+      return { created: false, formId: active.id, questionCount: active.formQuestions.length };
+    }
+
+    const quizDefs: Array<{ text: string; questionType: string; options?: string[] }> = [
+      { text: 'How would you rate your overall shopping experience?', questionType: 'rating' },
+      { text: 'How satisfied were you with staff helpfulness?', questionType: 'rating' },
+      { text: 'How would you rate product quality?', questionType: 'rating' },
+      { text: 'How easy was checkout / billing?', questionType: 'rating' },
+      { text: 'How likely are you to recommend us to a friend? (1–5)', questionType: 'rating' },
+      { text: 'Pick an emoji that matches how you feel about today’s visit', questionType: 'textarea' },
+      { text: 'Was everything you needed available in store?', questionType: 'boolean' },
+      {
+        text: 'Which area mattered most on this visit?',
+        questionType: 'select',
+        options: ['Product selection', 'Staff service', 'Pricing / offers', 'Store ambience', 'Checkout speed'],
+      },
+      { text: 'What did you like most about your visit?', questionType: 'text' },
+      { text: 'Any suggestion to improve your next visit?', questionType: 'text' },
+    ];
+
+    const createdQuestions = [];
+    for (const q of quizDefs) {
+      createdQuestions.push(
+        await this.prisma.surveyQuestion.create({
+          data: {
+            text: q.text,
+            questionType: q.questionType,
+            options: q.options ?? undefined,
+            status: 'active',
+          },
+        }),
+      );
+    }
+
+    if (active && force) {
+      await this.prisma.surveyForm.updateMany({ where: { type: 'web' }, data: { status: 'inactive' } });
+    }
+
+    const form = await this.prisma.surveyForm.create({
+      data: {
+        name: 'Post-Purchase Feedback (Web)',
+        type: 'web',
+        status: 'active',
+        formQuestions: {
+          create: createdQuestions.map((q, i) => ({
+            questionId: q.id,
+            sortOrder: i,
+          })),
+        },
+      },
+      include: { formQuestions: true },
+    });
+
+    // Ensure only this web form is active
+    await this.prisma.surveyForm.updateMany({
+      where: { type: 'web', id: { not: form.id } },
+      data: { status: 'inactive' },
+    });
+
+    this.logger.log(
+      { formId: form.id, questionCount: createdQuestions.length },
+      'Seeded active web survey form with 10 quiz questions',
+    );
+    return { created: true, formId: form.id, questionCount: createdQuestions.length };
   }
 
   async getStatus() {
-    const [customers, demoCustomers, tiers, transactions] = await Promise.all([
-      this.prisma.customer.count(),
-      this.prisma.customer.count({ where: { retailproId: { startsWith: 'RP-' } } }),
-      this.prisma.loyaltyTier.count(),
-      this.prisma.transaction.count(),
-    ]);
+    const [customers, demoCustomers, tiers, transactions, questions, webForms, activeWebForm] =
+      await Promise.all([
+        this.prisma.customer.count(),
+        this.prisma.customer.count({ where: { retailproId: { startsWith: 'RP-' } } }),
+        this.prisma.loyaltyTier.count(),
+        this.prisma.transaction.count(),
+        this.prisma.surveyQuestion.count(),
+        this.prisma.surveyForm.count({ where: { type: 'web' } }),
+        this.prisma.surveyForm.findFirst({
+          where: { type: 'web', status: 'active' },
+          select: { id: true, name: true, _count: { select: { formQuestions: true } } },
+        }),
+      ]);
     return {
       customers,
       demoCustomers,
       tiers,
       transactions,
+      surveyQuestions: questions,
+      webForms,
+      activeWebForm,
       lastSeedAt: this.lastSeedAt,
       lastSeedError: this.lastSeedError,
       skipDemoSeed: process.env.SKIP_DEMO_SEED === '1',
       forceDemoSeed: process.env.FORCE_DEMO_SEED === '1',
+      webBaseUrl: process.env.WEB_BASE_URL || process.env.FRONTEND_URL || null,
     };
   }
 
