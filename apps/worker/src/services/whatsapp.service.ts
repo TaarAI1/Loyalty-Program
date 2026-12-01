@@ -63,6 +63,7 @@ export class WhatsAppService {
     const text = buildWahaText({
       notificationType: payload.notificationType,
       templateName: payload.templateName,
+      // templateName may be a WATI slug — buildWahaText ignores slugs and uses kind defaults
       configuredTemplate: payload.templateName,
       customerName: payload.customerName,
       vars: safeVars,

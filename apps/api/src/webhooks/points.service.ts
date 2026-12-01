@@ -316,6 +316,7 @@ export class PointsService {
           const dispatch = await this.configuration.dispatchWhatsApp({
             to: phone,
             templateName: waConfig.templatePointsEarned || 'registration',
+            // Welcome body only — OTP/redemption text in this field is ignored by buildWahaText
             configuredTemplate: waConfig.templatePointsEarned,
             customerName: result.customer.name,
             vars: {

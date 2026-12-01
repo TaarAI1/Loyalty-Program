@@ -238,7 +238,8 @@ export class ConfigurationService {
       const text = buildWahaText({
         notificationType: payload.notificationType,
         templateName: payload.templateName,
-        configuredTemplate: payload.configuredTemplate ?? payload.templateName,
+        // Only use configured message body — never a WATI template slug as text.
+        configuredTemplate: payload.configuredTemplate ?? null,
         customerName: payload.customerName,
         vars,
       });
@@ -371,7 +372,7 @@ export class ConfigurationService {
         text,
         logContext: { type: 'otp' },
       });
-      return { success: true, sentTo: phone };
+      return { success: true, sentTo: phone, type: 'otp' as const };
     }
 
     const csrf = this.encryption.decrypt(config.csrfToken!);
@@ -403,7 +404,36 @@ export class ConfigurationService {
     return { success: true, sentTo: phone };
   }
 
-  async sendRedemptionOtp(to: string, code: string, customerName?: string) {
+  /**
+   * Send OTP for points redemption.
+   * If purpose is enrollment/registration/verify/new_customer, send regular OTP
+   * (or welcome when no code) so Retail Pro add-customer never gets "redemption OTP" text.
+   */
+  async sendRedemptionOtp(
+    to: string,
+    code: string,
+    customerName?: string,
+    purpose?: string,
+  ) {
+    const normalizedPurpose = (purpose ?? '').toLowerCase().trim();
+    const isEnrollment = ['enrollment', 'registration', 'register', 'new_customer', 'verify', 'verification'].includes(
+      normalizedPurpose,
+    );
+    if (isEnrollment) {
+      if (code?.trim()) {
+        return this.sendOtp(to, code, customerName);
+      }
+      const phone = formatPhoneNumber(to);
+      return this.dispatchWhatsApp({
+        to: phone,
+        customerName: customerName || 'Customer',
+        templateName: 'registration',
+        configuredTemplate: null,
+        notificationType: 'registration',
+        vars: {},
+      }).then((r) => ({ success: true, sentTo: phone, type: 'registration' as const, mode: r.mode }));
+    }
+
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
     if (!config) throw new BadRequestException('WhatsApp config not found or inactive.');
     this.assertWhatsAppSendConfig(config, 'sending OTP');
@@ -433,7 +463,7 @@ export class ConfigurationService {
         text,
         logContext: { type: 'redemption_otp' },
       });
-      return { success: true, sentTo: phone };
+      return { success: true, sentTo: phone, type: 'redemption_otp' as const };
     }
 
     const csrf = this.encryption.decrypt(config.csrfToken!);

@@ -72,13 +72,22 @@ export class ConfigurationController {
   }
 
   @Post('whatsapp/send-otp')
-  sendOtp(@Body() body: { to: string; code: string; customer_name?: string }) {
+  sendOtp(@Body() body: { to: string; code: string; customer_name?: string; purpose?: string }) {
+    // purpose=registration|enrollment → still regular OTP (welcome is via customer/transaction webhook)
     return this.configurationService.sendOtp(body.to, body.code, body.customer_name);
   }
 
   @Post('whatsapp/send-redemption-otp')
-  sendRedemptionOtp(@Body() body: { to: string; code: string; customer_name?: string }) {
-    return this.configurationService.sendRedemptionOtp(body.to, body.code, body.customer_name);
+  sendRedemptionOtp(
+    @Body() body: { to: string; code: string; customer_name?: string; purpose?: string },
+  ) {
+    // purpose=registration|enrollment|verify → regular OTP / welcome (not "redemption OTP")
+    return this.configurationService.sendRedemptionOtp(
+      body.to,
+      body.code,
+      body.customer_name,
+      body.purpose,
+    );
   }
 
   @Post('whatsapp/send-receipt')
