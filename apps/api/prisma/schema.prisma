@@ -93,13 +93,13 @@ model Transaction {
   pointsEarned            Int       @map("points_earned")
   pointsRedeemed          Int       @default(0) @map("points_redeemed")
   redemptionAmount        Decimal   @default(0) @map("redemption_amount") @db.Decimal(10, 2)
-  /** sale | return */
+  /// sale | return
   transactionType         String    @default("sale") @map("transaction_type") @db.VarChar(20)
-  /** Retail Pro id of the original sale (set on return rows) */
+  /// Retail Pro id of the original sale (set on return rows)
   originalRetailproId     String?   @map("original_retailpro_id") @db.VarChar(100)
-  /** Cumulative earned points already reversed against this sale (updated on original) */
+  /// Cumulative earned points already reversed against this sale (updated on original)
   pointsReversed          Int       @default(0) @map("points_reversed")
-  /** Cumulative redeemed points restored against this sale (updated on original) */
+  /// Cumulative redeemed points restored against this sale (updated on original)
   redeemPointsRestored    Int       @default(0) @map("redeem_points_restored")
   receiptNo               String?   @map("receipt_no") @db.VarChar(100)
   store                   String?   @db.VarChar(100)
