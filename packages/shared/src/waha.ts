@@ -68,15 +68,25 @@ export function buildWahaText(opts: {
   if (type === 'redemption_otp' || type.includes('redemption')) {
     return `Your Loyalty Plus redemption OTP is ${vars.code || 'N/A'}. Do not share this code.`;
   }
-  if (type === 'registration' || type === 'points_earned') {
+  if (type === 'registration') {
     return `Hi ${name}! Welcome to Loyalty Plus. We're glad to have you with us.`;
+  }
+  if (type === 'points_earned') {
+    const earned = vars.points_earned || vars.points || '0';
+    const balance = vars.total_points || vars.remaing_balance || vars.remaining_balance || 'N/A';
+    const tier = vars.tier ? ` Tier: ${vars.tier}.` : '';
+    return `Hi ${name}! You earned ${earned} Loyalty Plus points. Your new balance is ${balance}.${tier}`;
   }
   if (type === 'transaction') {
     const amount = vars.sms_invoice || 'N/A';
     const receipt = vars.sms_no || 'N/A';
-    const balance = vars.remaing_balance || vars.remaining_balance || 'N/A';
+    const earned = vars.points_earned || vars.points || '';
+    const redeemed = vars.points_redeemed || '';
+    const balance = vars.remaing_balance || vars.remaining_balance || vars.total_points || 'N/A';
     const survey = vars.survey_url ? `\nShare feedback: ${vars.survey_url}` : '';
-    return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}. Points balance: ${balance}.${survey}`;
+    const earnedLine = earned && earned !== '0' ? ` You earned ${earned} points.` : '';
+    const redeemedLine = redeemed && redeemed !== '0' ? ` You redeemed ${redeemed} points.` : '';
+    return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}.${earnedLine}${redeemedLine} Points balance: ${balance}.${survey}`;
   }
   if (type === 'birthday') {
     return `Happy Birthday ${name}! Enjoy a special offer from Loyalty Plus.`;

@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { QueueService } from '../queue/queue.service';
-import { calculatePoints, formatPhoneNumber, TransactionItemDto } from '@loyalty/shared';
+import { ConfigurationService } from '../configuration/configuration.service';
+import { calculatePoints, formatPhoneNumber, isWahaProvider, TransactionItemDto } from '@loyalty/shared';
 import { LoyaltyTier, Customer, Prisma } from '@prisma/client';
 import { SegmentationService } from '../segmentation/segmentation.service';
 
@@ -24,7 +24,7 @@ export class PointsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly queue: QueueService,
+    private readonly configuration: ConfigurationService,
     private readonly segmentationService: SegmentationService,
   ) {}
 
@@ -307,15 +307,16 @@ export class PointsService {
 
     const tierUpgraded = result.newTier.name !== result.previousTierName;
 
-    // Enqueue registration WhatsApp for brand-new customers
+    // Registration WhatsApp for brand-new customers (WAHA sync / WATI queue)
     if (result.isNewCustomer) {
       try {
         const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-        if (waConfig?.apiUrl && (waConfig.templatePointsEarned || waConfig.apiProvider === 'waha')) {
+        if (waConfig?.apiUrl && (waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
           const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
-          await this.queue.enqueueWhatsApp({
+          const dispatch = await this.configuration.dispatchWhatsApp({
             to: phone,
             templateName: waConfig.templatePointsEarned || 'registration',
+            configuredTemplate: waConfig.templatePointsEarned,
             customerName: result.customer.name,
             vars: {
               order_no_1:        waConfig.regVarOrderNo1    ?? '',
@@ -324,42 +325,64 @@ export class PointsService {
             customerId: result.customer.id,
             notificationType: 'registration',
           });
-          this.logger.log({ customerId: result.customer.id, phone }, 'Registration WhatsApp queued');
+          this.logger.log(
+            { customerId: result.customer.id, phone, mode: dispatch.mode },
+            'Registration WhatsApp dispatched',
+          );
         }
       } catch (err) {
-        this.logger.error({ err, customerId: result.customer.id }, 'Failed to queue registration WhatsApp');
+        this.logger.error({ err, customerId: result.customer.id }, 'Failed to send registration WhatsApp');
       }
     }
 
-    // Enqueue transaction WhatsApp notification
+    // Post-transaction WhatsApp (includes points earned) — WAHA sync like OTP so Retail Pro
+    // does not depend on the worker/Redis queue for delivery.
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || waConfig.apiProvider === 'waha')) {
+      if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || isWahaProvider(waConfig.apiProvider))) {
         const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
         const webBaseUrl = process.env.WEB_BASE_URL ?? 'https://loyaltyplus.myomniconnect.net';
         const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
         const surveyUrl  = `${webBaseUrl}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
-        await this.queue.enqueueWhatsApp({
+        const dispatch = await this.configuration.dispatchWhatsApp({
           to: phone,
           templateName: waConfig.templateTierUpgrade || 'transaction',
+          configuredTemplate: waConfig.templateTierUpgrade,
           customerName: result.customer.name,
           vars: {
             sms_invoice:     String(result.transaction.saleAmount  || 0),
             sms_no:          result.transaction.receiptNo           || result.transaction.retailproTransactionId || 'N/A',
+            points_earned:   String(result.pointsEarned            ?? 0),
+            points_redeemed: String(result.redeemPoints            ?? 0),
             remaing_balance: String(result.newTotalPoints          ?? 0),
+            total_points:    String(result.newTotalPoints          ?? 0),
+            tier:            result.newTier.name,
             survey_url:      surveyUrl,
           },
           customerId: result.customer.id,
           notificationType: 'transaction',
         });
-        this.logger.log({ customerId: result.customer.id, phone }, 'Transaction WhatsApp queued');
+        this.logger.log(
+          {
+            customerId: result.customer.id,
+            phone,
+            mode: dispatch.mode,
+            pointsEarned: result.pointsEarned,
+          },
+          'Transaction WhatsApp dispatched',
+        );
       }
     } catch (err) {
-      this.logger.error({ err, customerId: result.customer.id }, 'Failed to queue transaction WhatsApp');
+      this.logger.error({ err, customerId: result.customer.id }, 'Failed to send transaction WhatsApp');
     }
 
-    // Tier-upgrade notification (no longer sending points-earned or tier-upgrade WhatsApp
-    // since the transaction WhatsApp above covers the per-transaction notification)
+    if (tierUpgraded) {
+      try {
+        await this.enqueueTierUpgradeNotification(result.customer, result.newTier.name);
+      } catch (err) {
+        this.logger.error({ err, customerId: result.customer.id }, 'Failed to send tier-upgrade WhatsApp');
+      }
+    }
 
     return {
       success: true,
@@ -506,41 +529,19 @@ export class PointsService {
     return tier;
   }
 
-  private async enqueuePointsEarnedNotification(
-    customer: Customer & { tier?: LoyaltyTier | null },
-    pointsEarned: number,
-    totalPoints: number,
-    tierName: string,
-  ) {
-    const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || (!config.templatePointsEarned && config.apiProvider !== 'waha')) return;
-
-    const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
-    await this.queue.enqueueWhatsApp({
-      to: phone,
-      templateName: config.templatePointsEarned || 'points_earned',
-      customerName: customer.name,
-      vars: {
-        points_earned: String(pointsEarned),
-        total_points:  String(totalPoints),
-        tier:          tierName,
-      },
-      customerId: customer.id,
-      notificationType: 'points_earned',
-    });
-  }
-
   private async enqueueTierUpgradeNotification(
     customer: Customer,
     newTierName: string,
   ) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-    if (!config?.apiUrl || (!config.templateTierUpgrade && config.apiProvider !== 'waha')) return;
+    if (!config?.apiUrl || (!config.templateTierUpgrade && !isWahaProvider(config.apiProvider))) return;
 
     const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
-    await this.queue.enqueueWhatsApp({
+    // Use a distinct type so WAHA default text is the upgrade message, not the transaction template body.
+    await this.configuration.dispatchWhatsApp({
       to: phone,
-      templateName: config.templateTierUpgrade || 'tier_upgrade',
+      templateName: 'tier_upgrade',
+      configuredTemplate: null,
       customerName: customer.name,
       vars: {
         tier: newTierName,

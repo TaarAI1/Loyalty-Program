@@ -208,6 +208,77 @@ export class ConfigurationService {
     return { session, chatId };
   }
 
+  /**
+   * Send WhatsApp for transactional flows (Retail Pro post-sale, registration, etc.).
+   * WAHA: send synchronously from the API (same path as OTP — does not depend on the worker).
+   * WATI/other: enqueue for the worker.
+   */
+  async dispatchWhatsApp(payload: {
+    to: string;
+    customerName: string;
+    templateName: string;
+    configuredTemplate?: string | null;
+    vars?: Record<string, string>;
+    customerId?: string;
+    notificationType: string;
+  }): Promise<{ mode: 'sent' | 'queued' | 'skipped'; jobId?: string | number }> {
+    const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
+    if (!config?.apiUrl || !config.apiKey) {
+      this.logger.warn(
+        { type: payload.notificationType, to: payload.to },
+        'WhatsApp dispatch skipped — not configured',
+      );
+      return { mode: 'skipped' };
+    }
+
+    const vars = payload.vars ?? {};
+
+    if (isWahaProvider(config.apiProvider)) {
+      const apiKey = this.encryption.decrypt(config.apiKey);
+      const text = buildWahaText({
+        notificationType: payload.notificationType,
+        templateName: payload.templateName,
+        configuredTemplate: payload.configuredTemplate ?? payload.templateName,
+        customerName: payload.customerName,
+        vars,
+      });
+      await this.sendWahaText({
+        apiUrl: config.apiUrl,
+        apiKey,
+        sessionName: config.sessionName,
+        phone: payload.to,
+        text,
+        logContext: {
+          type: payload.notificationType,
+          customerId: payload.customerId,
+          template: payload.templateName,
+        },
+      });
+      await this.prisma.notificationLog.create({
+        data: {
+          customerId: payload.customerId ?? null,
+          type: payload.notificationType,
+          channel: 'whatsapp',
+          recipient: payload.to,
+          content: text.slice(0, 500),
+          status: 'sent',
+          sentAt: new Date(),
+        },
+      });
+      return { mode: 'sent' };
+    }
+
+    const jobId = await this.queue.enqueueWhatsApp({
+      to: payload.to,
+      templateName: payload.templateName,
+      customerName: payload.customerName,
+      vars,
+      customerId: payload.customerId,
+      notificationType: payload.notificationType,
+    });
+    return { mode: 'queued', jobId };
+  }
+
   async testWhatsApp(to: string, templateName: string) {
     const phone = formatPhoneNumber(to);
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1 } });

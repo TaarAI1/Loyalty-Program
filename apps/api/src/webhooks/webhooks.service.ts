@@ -2,8 +2,8 @@ import { Injectable, Logger, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PointsService } from './points.service';
-import { QueueService } from '../queue/queue.service';
-import { WebhookTransactionDto, WebhookCustomerDto, normalizeLocalPhone, formatPhoneNumber } from '@loyalty/shared';
+import { ConfigurationService } from '../configuration/configuration.service';
+import { WebhookTransactionDto, WebhookCustomerDto, normalizeLocalPhone, formatPhoneNumber, isWahaProvider } from '@loyalty/shared';
 
 @Injectable()
 export class WebhooksService {
@@ -12,7 +12,7 @@ export class WebhooksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly points: PointsService,
-    private readonly queue: QueueService,
+    private readonly configuration: ConfigurationService,
   ) {}
 
   async handleTransaction(dto: WebhookTransactionDto) {
@@ -182,14 +182,15 @@ export class WebhooksService {
 
     this.logger.log({ customerId: customer.id }, 'Customer created via webhook');
 
-    // Send registration WhatsApp message
+    // Send registration WhatsApp message (WAHA sync / WATI queue)
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (waConfig?.apiUrl && (waConfig.templatePointsEarned || waConfig.apiProvider === 'waha')) {
+      if (waConfig?.apiUrl && (waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
         const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
-        await this.queue.enqueueWhatsApp({
+        const dispatch = await this.configuration.dispatchWhatsApp({
           to: phone,
           templateName: waConfig.templatePointsEarned || 'registration',
+          configuredTemplate: waConfig.templatePointsEarned,
           customerName: customer.name,
           vars: {
             order_no_1:        waConfig.regVarOrderNo1    ?? '',
@@ -198,10 +199,10 @@ export class WebhooksService {
           customerId: customer.id,
           notificationType: 'registration',
         });
-        this.logger.log({ customerId: customer.id, phone }, 'Registration WhatsApp queued');
+        this.logger.log({ customerId: customer.id, phone, mode: dispatch.mode }, 'Registration WhatsApp dispatched');
       }
     } catch (err) {
-      this.logger.error({ err, customerId: customer.id }, 'Failed to queue registration WhatsApp');
+      this.logger.error({ err, customerId: customer.id }, 'Failed to send registration WhatsApp');
     }
 
     return this.buildCustomerResponse('created', customer.id);

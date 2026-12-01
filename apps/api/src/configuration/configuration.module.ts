@@ -8,6 +8,6 @@ import { OracleModule } from '../oracle/oracle.module';
   imports:     [OracleModule],
   controllers: [ConfigurationController],
   providers:   [ConfigurationService, EncryptionService],
-  exports:     [EncryptionService],
+  exports:     [ConfigurationService, EncryptionService],
 })
 export class ConfigurationModule {}

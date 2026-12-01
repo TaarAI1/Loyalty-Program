@@ -63,6 +63,7 @@ export class WhatsAppService {
     const text = buildWahaText({
       notificationType: payload.notificationType,
       templateName: payload.templateName,
+      configuredTemplate: payload.templateName,
       customerName: payload.customerName,
       vars: safeVars,
     });
