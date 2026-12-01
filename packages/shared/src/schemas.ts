@@ -30,9 +30,17 @@ export type TransactionItemDto = z.infer<typeof TransactionItemSchema>;
 // ── Webhook: Inbound Transaction ──────────────────────────────────────────────
 export const WebhookTransactionSchema = z.object({
   transaction_id:   z.string().min(1).optional(),
+  /** sale (default) | return — Retail Pro must send "return" for refunds/exchanges */
+  transaction_type: z.enum(['sale', 'return']).default('sale'),
+  /**
+   * Original sale's Retail Pro transaction_id / document SID.
+   * Required for accurate pro-rata points reverse on returns.
+   */
+  original_transaction_id: z.string().min(1).optional(),
   cust_sid:         z.string().max(100).optional(),
   customer_mobile:  phoneNumberSchema,               // only required field
   customer_name:    z.string().max(255).default(''),
+  /** For returns: positive amount of merchandise being returned */
   sale_amount:      z.number().nonnegative().default(0),
   tax_amount:       z.number().nonnegative().optional(),
   gross_amount:     z.number().nonnegative().optional(),
@@ -45,6 +53,7 @@ export const WebhookTransactionSchema = z.object({
   outlet:           z.string().max(100).optional(),
   country_code:     z.string().max(5).default('92'),
   redeem_points:        z.number().int().nonnegative().default(0),
+  /** Returned line items (qty/amounts of what is being returned) */
   items:                z.array(TransactionItemSchema).optional(),
   test_expiry_minutes:  z.number().int().positive().optional(),
   text:                 z.string().optional(),

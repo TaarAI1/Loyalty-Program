@@ -8,7 +8,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",
-    "test": "npx tsx --test src/segmentation.test.ts src/waha.test.ts",
+    "test": "npx tsx --test src/segmentation.test.ts src/waha.test.ts src/return-points.test.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

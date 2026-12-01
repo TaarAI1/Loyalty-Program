@@ -98,6 +98,7 @@ export type WahaMessageKind =
   | 'registration'
   | 'points_earned'
   | 'transaction'
+  | 'return'
   | 'birthday'
   | 'points_expiry'
   | 'points_expired'
@@ -118,6 +119,7 @@ export function resolveWahaMessageKind(notificationType?: string | null): WahaMe
   if (t === 'registration' || t === 'welcome' || t === 'new_customer') return 'registration';
   if (t === 'points_earned') return 'points_earned';
   if (t === 'transaction') return 'transaction';
+  if (t === 'return' || t === 'refund' || t === 'points_reversed') return 'return';
   if (t === 'birthday') return 'birthday';
   if (t === 'points_expired') return 'points_expired';
   if (t === 'points_expiry' || t.startsWith('expiry_warning')) return 'points_expiry';
@@ -136,7 +138,7 @@ export function isTemplateCompatibleWithKind(kind: WahaMessageKind, body: string
     !/\b(earn|purchase|welcome|birthday|expire|upgraded|feedback)\b/.test(lower);
   const looksLikeRedemptionOtp = /\bredemption\s+otp\b|\bpoints\s+redemption\s+otp\b/.test(lower);
 
-  if (kind === 'registration' || kind === 'transaction' || kind === 'tier_upgrade' || kind === 'birthday' || kind === 'points_earned' || kind === 'points_expiry' || kind === 'points_expired') {
+  if (kind === 'registration' || kind === 'transaction' || kind === 'return' || kind === 'tier_upgrade' || kind === 'birthday' || kind === 'points_earned' || kind === 'points_expiry' || kind === 'points_expired') {
     if (looksLikeRedemptionOtp || looksLikeOtp) return false;
   }
   if (kind === 'otp' && looksLikeRedemptionOtp) return false;
@@ -168,6 +170,16 @@ function defaultWahaText(kind: WahaMessageKind, name: string, vars: Record<strin
       const earnedLine = earned && earned !== '0' ? ` You earned ${earned} points.` : '';
       const redeemedLine = redeemed && redeemed !== '0' ? ` You redeemed ${redeemed} points.` : '';
       return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}.${earnedLine}${redeemedLine} Points balance: ${balance}.${survey}`;
+    }
+    case 'return': {
+      const reversed = vars.points_reversed || vars.points || '0';
+      const restored = vars.points_restored || '';
+      const balance = vars.remaing_balance || vars.remaining_balance || vars.total_points || 'N/A';
+      const amount = vars.sms_invoice || vars.return_amount || '';
+      const amountLine = amount ? ` Return amount: ${amount}.` : '';
+      const restoredLine =
+        restored && restored !== '0' ? ` ${restored} redeemed points were restored.` : '';
+      return `Hi ${name}! Your return was processed.${amountLine} ${reversed} points were reversed.${restoredLine} Points balance: ${balance}.`;
     }
     case 'birthday':
       return `Happy Birthday ${name}! Enjoy a special offer from Loyalty Plus.`;

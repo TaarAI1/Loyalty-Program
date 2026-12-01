@@ -47,6 +47,7 @@ export class WebhooksService {
 
   private async _handleTransaction(dto: WebhookTransactionDto) {
     const transactionId = dto.transaction_id ?? crypto.randomUUID();
+    const transactionType = dto.transaction_type ?? 'sale';
 
     // Check for duplicate transaction_id — skip check for auto-generated UUIDs
     if (dto.transaction_id) {
@@ -75,8 +76,64 @@ export class WebhooksService {
 
     const itemsGross  = dto.items ? dto.items.reduce((sum, i) => sum + (i.gross_amount ?? 0), 0) : 0;
     const itemsNet    = dto.items ? dto.items.reduce((sum, i) => sum + (i.net_amount   ?? 0), 0) : 0;
+    const itemsTotal  = dto.items ? dto.items.reduce((sum, i) => sum + (i.total_price  ?? 0), 0) : 0;
     const grossAmount = itemsGross > 0 ? itemsGross : (dto.gross_amount ?? null);
     const netAmount   = itemsNet   > 0 ? itemsNet   : (dto.net_amount   ?? null);
+
+    if (transactionType === 'return') {
+      const returnAmount =
+        (itemsNet > 0 ? itemsNet : null) ??
+        (itemsGross > 0 ? itemsGross : null) ??
+        (itemsTotal > 0 ? itemsTotal : null) ??
+        dto.sale_amount;
+
+      if (!dto.original_transaction_id) {
+        this.logger.warn(
+          { transaction_id: transactionId },
+          'Return without original_transaction_id — will use tier% fallback if sale not found',
+        );
+      }
+
+      const result = await this.points.processReturn({
+        retailproTransactionId: transactionId,
+        originalTransactionId: dto.original_transaction_id,
+        custSid: dto.cust_sid,
+        customerMobile,
+        customerName: dto.customer_name,
+        returnAmount,
+        grossAmount: grossAmount ?? undefined,
+        netAmount: netAmount ?? undefined,
+        taxAmount: txTaxAmount,
+        transactionDate,
+        store: dto.store,
+        region: dto.region,
+        receiptNo: dto.receipt_no,
+        outlet: dto.outlet,
+        countryCode: cc,
+        items: dto.items,
+        text: dto.text,
+        totalDiscount: dto.total_discount,
+      });
+
+      const customerSummary = await this.buildCustomerResponse('updated', result.customerId);
+
+      return {
+        ...customerSummary,
+        transaction_type:              'return',
+        points_earned:                 -result.pointsReversed,
+        points_reversed:               result.pointsReversed,
+        points_restored:               result.pointsRestored,
+        points_redeemed:               0,
+        return_amount:                 result.returnAmount,
+        return_ratio:                  result.ratio,
+        original_transaction_id:       result.originalTransactionId,
+        new_balance:                   result.newBalance,
+        tax_amount:                    txTaxAmount,
+        gross_amount:                  grossAmount,
+        net_amount:                    netAmount,
+        action: undefined,
+      };
+    }
 
     const result = await this.points.processTransaction({
       retailproTransactionId: transactionId,
@@ -103,6 +160,7 @@ export class WebhooksService {
 
     return {
       ...customerSummary,
+      transaction_type:              'sale',
       points_earned:               result.pointsEarned,
       points_redeemed:             result.pointsRedeemed,
       tier_upgraded:               result.tierUpgraded,

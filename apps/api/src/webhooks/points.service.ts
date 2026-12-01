@@ -1,7 +1,14 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConfigurationService } from '../configuration/configuration.service';
-import { calculatePoints, formatPhoneNumber, isWahaProvider, resolveWebBaseUrl, TransactionItemDto } from '@loyalty/shared';
+import {
+  calculatePoints,
+  calculateReturnPointsAllocation,
+  formatPhoneNumber,
+  isWahaProvider,
+  resolveWebBaseUrl,
+  TransactionItemDto,
+} from '@loyalty/shared';
 import { LoyaltyTier, Customer, Prisma } from '@prisma/client';
 import { SegmentationService } from '../segmentation/segmentation.service';
 
@@ -16,6 +23,19 @@ export interface ProcessTransactionResult {
   isNewCustomer: boolean;
   enrollmentDiscountPct: number;
   enrollmentDiscountAmount: number;
+}
+
+export interface ProcessReturnResult {
+  success: boolean;
+  pointsReversed: number;
+  pointsRestored: number;
+  newBalance: number;
+  newTier: string;
+  previousTier: string | null;
+  customerId: string;
+  originalTransactionId: string | null;
+  returnAmount: number;
+  ratio: number;
 }
 
 @Injectable()
@@ -171,6 +191,7 @@ export class PointsService {
           pointsEarned,
           pointsRedeemed: redeemPoints,
           redemptionAmount: redeemPoints,   // 1 point = 1 PKR
+          transactionType: 'sale',
           store: params.store,
           region: params.region,
           receiptNo: params.receiptNo,
@@ -396,6 +417,355 @@ export class PointsService {
       isNewCustomer: result.isNewCustomer,
       enrollmentDiscountPct: result.enrollmentDiscountPct,
       enrollmentDiscountAmount: result.enrollmentDiscountAmount,
+    };
+  }
+
+  /**
+   * Process a return (full or partial):
+   * - Reverse earned points pro-rata against the original sale
+   * - Restore redeemed points pro-rata if the original sale used points
+   * - Cap so cumulative reverses never exceed original earn/redeem
+   */
+  async processReturn(params: {
+    retailproTransactionId: string;
+    originalTransactionId?: string;
+    custSid?: string;
+    customerMobile: string;
+    customerName: string;
+    returnAmount: number;
+    grossAmount?: number;
+    netAmount?: number;
+    taxAmount?: number | null;
+    transactionDate: Date;
+    store: string;
+    region: string;
+    receiptNo?: string;
+    outlet?: string;
+    countryCode?: string;
+    items?: TransactionItemDto[];
+    text?: string;
+    totalDiscount?: number;
+  }): Promise<ProcessReturnResult> {
+    const {
+      retailproTransactionId,
+      originalTransactionId,
+      custSid,
+      customerMobile,
+      customerName,
+      countryCode = '92',
+    } = params;
+
+    const returnAmount = Math.max(
+      0,
+      params.netAmount ?? params.grossAmount ?? params.returnAmount ?? 0,
+    );
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      let customer = custSid
+        ? await tx.customer.findFirst({
+            where: {
+              OR: [
+                { retailproId: custSid },
+                { mobileNumber: customerMobile, countryCode },
+              ],
+            },
+            include: { tier: true },
+          })
+        : await tx.customer.findFirst({
+            where: { mobileNumber: customerMobile, countryCode },
+            include: { tier: true },
+          });
+
+      if (!customer) {
+        throw new BadRequestException(
+          `Customer not found for return (mobile ${customerMobile}). Cannot reverse points without a loyalty account.`,
+        );
+      }
+      if (customer.status === 'blocked') {
+        throw new BadRequestException(
+          `Customer ${customer.name} (${customer.mobileNumber}) is blocked. Returns cannot be posted.`,
+        );
+      }
+
+      const c = customer;
+      const previousTierName = c.tier?.name ?? null;
+
+      // Prefer explicit original id; fall back to receipt_no / text hints not used
+      const originalKey = originalTransactionId?.trim() || null;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let original: any = null;
+      if (originalKey) {
+        original = await (tx.transaction.findFirst as any)({
+          where: {
+            retailproTransactionId: originalKey,
+            customerId: c.id,
+            transactionType: 'sale',
+          },
+        });
+        if (!original) {
+          // Allow lookup without type filter for rows created before migration
+          original = await (tx.transaction.findFirst as any)({
+            where: { retailproTransactionId: originalKey, customerId: c.id },
+          });
+        }
+      }
+
+      let pointsToReverse = 0;
+      let pointsToRestore = 0;
+      let ratio = 0;
+
+      if (original) {
+        const originalSale = Number(original.grossAmount ?? original.saleAmount ?? 0);
+        const alloc = calculateReturnPointsAllocation({
+          originalSaleAmount: originalSale,
+          originalPointsEarned: original.pointsEarned ?? 0,
+          originalPointsRedeemed: original.pointsRedeemed ?? 0,
+          alreadyReversedEarned: original.pointsReversed ?? 0,
+          alreadyRestoredRedeemed: original.redeemPointsRestored ?? 0,
+          returnAmount,
+        });
+        pointsToReverse = alloc.pointsToReverse;
+        pointsToRestore = alloc.pointsToRestore;
+        ratio = alloc.ratio;
+      } else {
+        // Fallback when Retail Pro did not send / we cannot find original sale:
+        // reverse points as if this return amount were earned at current tier %.
+        const rewardPct = Number(c.tier?.rewardPercentage ?? 0);
+        pointsToReverse = rewardPct > 0 ? calculatePoints(returnAmount, rewardPct) : 0;
+        pointsToRestore = 0;
+        ratio = 1;
+        this.logger.warn(
+          {
+            retailproTransactionId,
+            originalTransactionId: originalKey,
+            customerId: c.id,
+            pointsToReverse,
+          },
+          'Return without matching original sale — using tier% fallback reverse',
+        );
+      }
+
+      if (returnAmount <= 0 && pointsToReverse <= 0 && pointsToRestore <= 0) {
+        throw new BadRequestException('Return amount must be greater than zero.');
+      }
+
+      // Clamp reverse to available balance (customer may have spent points already)
+      if (pointsToReverse > c.totalPoints) {
+        this.logger.warn(
+          {
+            customerId: c.id,
+            requestedReverse: pointsToReverse,
+            available: c.totalPoints,
+            shortfall: pointsToReverse - c.totalPoints,
+          },
+          'Return reverse exceeds balance — clamping',
+        );
+        pointsToReverse = c.totalPoints;
+      }
+      const newTotalPoints = Math.max(0, c.totalPoints - pointsToReverse + pointsToRestore);
+
+      const newLifetimeSale = Math.max(
+        0,
+        Number(c.lifetimeSale) - returnAmount,
+      );
+      // lifetimePoints: reduce by reversed earn (never below 0)
+      const newLifetimePoints = Math.max(0, c.lifetimePoints - pointsToReverse);
+
+      const newTier = await this.determineTier(tx as typeof this.prisma, newLifetimeSale);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const returnTx = await (tx.transaction.create as any)({
+        data: {
+          retailproTransactionId,
+          customerId: c.id,
+          transactionDate: params.transactionDate,
+          saleAmount: returnAmount,
+          pointsEarned: -pointsToReverse,
+          pointsRedeemed: -pointsToRestore, // negative = restored on return row
+          redemptionAmount: 0,
+          transactionType: 'return',
+          originalRetailproId: original?.retailproTransactionId ?? originalKey,
+          store: params.store,
+          region: params.region,
+          receiptNo: params.receiptNo,
+          outlet: params.outlet,
+          taxAmount: params.taxAmount ?? null,
+          grossAmount: params.grossAmount ?? null,
+          totalDiscount: params.totalDiscount ?? null,
+          status: 'completed',
+          text: params.text ?? null,
+        },
+      });
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (tx.customer.update as any)({
+        where: { id: c.id },
+        data: {
+          lifetimeSale: newLifetimeSale,
+          lifetimePoints: newLifetimePoints,
+          totalPoints: newTotalPoints,
+          tierId: newTier.id,
+          lastVisitDate: params.transactionDate,
+          name: customerName || c.name,
+          ...(params.region ? { region: params.region } : {}),
+          ...(params.store ? { store: params.store } : {}),
+        },
+      });
+
+      await this.segmentationService.updateCustomerSegment(
+        c.id,
+        tx as unknown as Prisma.TransactionClient,
+      );
+
+      if (params.items && params.items.length > 0) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (tx as any).transactionItem.createMany({
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          data: params.items.map((item: any) => ({
+            transactionId: returnTx.id,
+            sku: item.sku ?? null,
+            description: item.description ?? null,
+            qty: item.qty ?? 0,
+            unitPrice: item.unit_price ?? 0,
+            itemDiscount: item.item_discount ?? null,
+            totalPrice: item.total_price ?? 0,
+            taxAmount: item.tax_amount ?? null,
+            grossAmount: item.gross_amount ?? null,
+            netAmount: item.net_amount ?? null,
+            dcs: item.dcs ?? null,
+          })),
+        });
+      }
+
+      let running = c.totalPoints;
+      if (pointsToReverse > 0) {
+        running = Math.max(0, running - pointsToReverse);
+        await tx.pointsLedger.create({
+          data: {
+            customerId: c.id,
+            transactionId: returnTx.id,
+            pointsChange: -pointsToReverse,
+            runningBalance: running,
+            reason: 'RETURN',
+            referenceId: original?.retailproTransactionId ?? originalKey ?? retailproTransactionId,
+            notes: `Return reverse (${Math.round(ratio * 100)}% of original sale)`,
+          },
+        });
+        await this.consumePointsFIFO(tx, c.id, pointsToReverse);
+      }
+
+      if (pointsToRestore > 0) {
+        running = running + pointsToRestore;
+        await tx.pointsLedger.create({
+          data: {
+            customerId: c.id,
+            transactionId: returnTx.id,
+            pointsChange: pointsToRestore,
+            runningBalance: running,
+            reason: 'RETURN_REDEEM_RESTORE',
+            referenceId: original?.retailproTransactionId ?? originalKey ?? retailproTransactionId,
+            notes: 'Restored points that were redeemed on the original sale',
+          },
+        });
+        // Put restored points into a short expiry window batch so they remain spendable
+        const emailCfg = await tx.emailConfig.findFirst({ where: { id: 1 } });
+        const windowValue = emailCfg?.expiryWindowValue ?? 365;
+        const windowUnit = emailCfg?.expiryWindowUnit ?? 'days';
+        const msMap: Record<string, number> = {
+          minutes: 60 * 1000,
+          hours: 60 * 60 * 1000,
+          days: 24 * 60 * 60 * 1000,
+        };
+        const today = new Date();
+        const expiryDate = new Date(
+          today.getTime() + windowValue * (msMap[windowUnit] ?? msMap['days']),
+        );
+        await tx.pointsExpiry.create({
+          data: {
+            customerId: c.id,
+            pointsAmount: pointsToRestore,
+            pointsRemaining: pointsToRestore,
+            earningDate: today,
+            expiryDate,
+          },
+        });
+      }
+
+      if (original) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (tx.transaction.update as any)({
+          where: { id: original.id },
+          data: {
+            pointsReversed: (original.pointsReversed ?? 0) + pointsToReverse,
+            redeemPointsRestored: (original.redeemPointsRestored ?? 0) + pointsToRestore,
+          },
+        });
+      }
+
+      this.logger.log(
+        {
+          customerId: c.id,
+          returnTxId: returnTx.id,
+          originalTransactionId: original?.retailproTransactionId ?? originalKey,
+          returnAmount,
+          pointsToReverse,
+          pointsToRestore,
+          newTotalPoints,
+          ratio,
+        },
+        'Return points processed',
+      );
+
+      return {
+        customer: c,
+        pointsToReverse,
+        pointsToRestore,
+        newTotalPoints,
+        newTier,
+        previousTierName,
+        originalTransactionId: original?.retailproTransactionId ?? originalKey,
+        returnAmount,
+        ratio,
+      };
+    });
+
+    // WhatsApp return notification (sync via WAHA like sales)
+    try {
+      const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
+      if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || isWahaProvider(waConfig.apiProvider))) {
+        const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
+        await this.configuration.dispatchWhatsApp({
+          to: phone,
+          templateName: 'return',
+          configuredTemplate: null,
+          customerName: result.customer.name,
+          vars: {
+            sms_invoice: String(result.returnAmount || 0),
+            return_amount: String(result.returnAmount || 0),
+            points_reversed: String(result.pointsToReverse ?? 0),
+            points_restored: String(result.pointsToRestore ?? 0),
+            remaing_balance: String(result.newTotalPoints ?? 0),
+            total_points: String(result.newTotalPoints ?? 0),
+          },
+          customerId: result.customer.id,
+          notificationType: 'return',
+        });
+      }
+    } catch (err) {
+      this.logger.error({ err, customerId: result.customer.id }, 'Failed to send return WhatsApp');
+    }
+
+    return {
+      success: true,
+      pointsReversed: result.pointsToReverse,
+      pointsRestored: result.pointsToRestore,
+      newBalance: result.newTotalPoints,
+      newTier: result.newTier.name,
+      previousTier: result.previousTierName,
+      customerId: result.customer.id,
+      originalTransactionId: result.originalTransactionId,
+      returnAmount: result.returnAmount,
+      ratio: result.ratio,
     };
   }
 
