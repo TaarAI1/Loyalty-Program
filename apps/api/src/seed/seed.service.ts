@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { resolveWebBaseUrl } from '@loyalty/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 const CUSTOMERS = [
@@ -256,7 +257,9 @@ export class SeedService {
       skipDemoSeed: process.env.SKIP_DEMO_SEED === '1',
       forceDemoSeed: process.env.FORCE_DEMO_SEED === '1',
       webBaseUrl: process.env.WEB_BASE_URL || process.env.FRONTEND_URL || null,
+      resolvedWebBaseUrl: resolveWebBaseUrl(),
     };
+
   }
 
   private async ensureTiers() {

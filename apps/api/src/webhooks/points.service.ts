@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConfigurationService } from '../configuration/configuration.service';
-import { calculatePoints, formatPhoneNumber, isWahaProvider, TransactionItemDto } from '@loyalty/shared';
+import { calculatePoints, formatPhoneNumber, isWahaProvider, resolveWebBaseUrl, TransactionItemDto } from '@loyalty/shared';
 import { LoyaltyTier, Customer, Prisma } from '@prisma/client';
 import { SegmentationService } from '../segmentation/segmentation.service';
 
@@ -341,18 +341,7 @@ export class PointsService {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
       if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || isWahaProvider(waConfig.apiProvider))) {
         const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
-        // Prefer explicit frontend URL for this environment (AKMAL-DEV → frontend-akmal-dev).
-        // Falls back to first CORS origin, then production.
-        const corsFrontend = (process.env.CORS_ORIGINS ?? '')
-          .split(',')
-          .map((s) => s.trim())
-          .find((s) => /^https?:\/\//i.test(s));
-        const webBaseUrl = (
-          process.env.WEB_BASE_URL ||
-          process.env.FRONTEND_URL ||
-          corsFrontend ||
-          'https://loyaltyplus.myomniconnect.net'
-        ).replace(/\/+$/, '');
+        const webBaseUrl = resolveWebBaseUrl();
         const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
         const surveyUrl  = `${webBaseUrl}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
         const dispatch = await this.configuration.dispatchWhatsApp({

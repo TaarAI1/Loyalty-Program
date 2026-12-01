@@ -2,6 +2,53 @@
 
 export const WAHA_DEFAULT_SESSION = 'Taar_Consulting';
 
+const PRODUCTION_WEB_BASE = 'https://loyaltyplus.myomniconnect.net';
+const AKMAL_DEV_WEB_BASE = 'https://frontend-akmal-dev.up.railway.app';
+
+/**
+ * Frontend base URL for survey / deep links in WhatsApp.
+ * Prefer explicit env; otherwise map AKMAL-DEV Railway API → frontend-akmal-dev
+ * so we never accidentally send production survey links from the AKMAL branch.
+ */
+export function resolveWebBaseUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const strip = (u: string) => u.trim().replace(/\/+$/, '');
+  const explicit = (env.WEB_BASE_URL || env.FRONTEND_URL || '').trim();
+  if (explicit) return strip(explicit);
+
+  const railwayHints = [
+    env.RAILWAY_PUBLIC_DOMAIN,
+    env.RAILWAY_STATIC_URL,
+    env.RAILWAY_SERVICE_NAME,
+    env.RAILWAY_ENVIRONMENT_NAME,
+    env.RAILWAY_PROJECT_NAME,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (/akmal[-_]?dev|backend-akmal-dev/i.test(railwayHints)) {
+    return AKMAL_DEV_WEB_BASE;
+  }
+
+  const corsOrigins = (env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s));
+
+  const akmalCors = corsOrigins.find((o) => /frontend-akmal-dev|akmal-dev/i.test(o));
+  if (akmalCors) return strip(akmalCors);
+
+  const nonProdCors = corsOrigins.find(
+    (o) => !/loyaltyplus\.myomniconnect\.net/i.test(o),
+  );
+  if (nonProdCors) return strip(nonProdCors);
+
+  if (corsOrigins[0]) return strip(corsOrigins[0]);
+
+  return PRODUCTION_WEB_BASE;
+}
+
 export function isWahaProvider(apiProvider?: string | null): boolean {
   return (apiProvider ?? '').toLowerCase() === 'waha';
 }
