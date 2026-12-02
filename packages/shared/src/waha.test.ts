@@ -87,7 +87,7 @@ describe('buildWahaText message audit', () => {
     });
     assert.match(text, /Hi Akmal!/);
     assert.match(text, /You earned 200 points/);
-    assert.match(text, /Points balance: 1200/);
+    assert.match(text, /Available points: 1200/);
   });
 
   it('tier_upgrade / birthday / expiry defaults', () => {

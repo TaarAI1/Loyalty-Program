@@ -72,6 +72,6 @@ describe('return WhatsApp text', () => {
     });
     assert.match(text, /Hi Akmal!/);
     assert.match(text, /2000 points were reversed/);
-    assert.match(text, /Points balance: 8000/);
+    assert.match(text, /Available points: 8000/);
   });
 });

@@ -4,11 +4,13 @@ export const WAHA_DEFAULT_SESSION = 'Taar_Consulting';
 
 const PRODUCTION_WEB_BASE = 'https://loyaltyplus.myomniconnect.net';
 const AKMAL_DEV_WEB_BASE = 'https://frontend-akmal-dev.up.railway.app';
+/** Survey host for the new-theme stack (API: backend-new-theme.up.railway.app) */
+const NEW_THEME_WEB_BASE = 'https://frontend-new-theme.up.railway.app';
 
 /**
  * Frontend base URL for survey / deep links in WhatsApp.
- * Prefer explicit env; otherwise map AKMAL-DEV Railway API → frontend-akmal-dev
- * so we never accidentally send production survey links from the AKMAL branch.
+ * Prefer explicit env; otherwise map Railway API env → matching frontend
+ * so we never accidentally send production survey links from a non-prod API.
  */
 export function resolveWebBaseUrl(
   env: NodeJS.ProcessEnv = process.env,
@@ -27,6 +29,10 @@ export function resolveWebBaseUrl(
     .filter(Boolean)
     .join(' ');
 
+  if (/new[-_]?theme|backend-new-theme/i.test(railwayHints)) {
+    return NEW_THEME_WEB_BASE;
+  }
+
   if (/akmal[-_]?dev|backend-akmal-dev/i.test(railwayHints)) {
     return AKMAL_DEV_WEB_BASE;
   }
@@ -35,6 +41,9 @@ export function resolveWebBaseUrl(
     .split(',')
     .map((s) => s.trim())
     .filter((s) => /^https?:\/\//i.test(s));
+
+  const newThemeCors = corsOrigins.find((o) => /frontend-new-theme|new-theme/i.test(o));
+  if (newThemeCors) return strip(newThemeCors);
 
   const akmalCors = corsOrigins.find((o) => /frontend-akmal-dev|akmal-dev/i.test(o));
   if (akmalCors) return strip(akmalCors);
@@ -169,7 +178,7 @@ function defaultWahaText(kind: WahaMessageKind, name: string, vars: Record<strin
       const survey = vars.survey_url ? `\nShare feedback: ${vars.survey_url}` : '';
       const earnedLine = earned && earned !== '0' ? ` You earned ${earned} points.` : '';
       const redeemedLine = redeemed && redeemed !== '0' ? ` You redeemed ${redeemed} points.` : '';
-      return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}.${earnedLine}${redeemedLine} Points balance: ${balance}.${survey}`;
+      return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}.${earnedLine}${redeemedLine} Available points: ${balance}.${survey}`;
     }
     case 'return': {
       const reversed = vars.points_reversed || vars.points || '0';
@@ -179,7 +188,7 @@ function defaultWahaText(kind: WahaMessageKind, name: string, vars: Record<strin
       const amountLine = amount ? ` Return amount: ${amount}.` : '';
       const restoredLine =
         restored && restored !== '0' ? ` ${restored} redeemed points were restored.` : '';
-      return `Hi ${name}! Your return was processed.${amountLine} ${reversed} points were reversed.${restoredLine} Points balance: ${balance}.`;
+      return `Hi ${name}! Your return was processed.${amountLine} ${reversed} points were reversed.${restoredLine} Available points: ${balance}.`;
     }
     case 'birthday':
       return `Happy Birthday ${name}! Enjoy a special offer from Loyalty Plus.`;

@@ -15,9 +15,13 @@ node_modules/.bin/prisma migrate deploy \
   || echo ">>> Warning: could not apply all migrations - starting with existing schema."
 
 # ── Survey / WhatsApp deep-link frontend ─────────────────────────────────────
-# AKMAL-DEV must link to frontend-akmal-dev, not production loyaltyplus.
+# Match API env → frontend (never send production survey links from non-prod APIs).
 if [ -z "$WEB_BASE_URL" ] && [ -z "$FRONTEND_URL" ]; then
   case "${RAILWAY_PUBLIC_DOMAIN}${RAILWAY_SERVICE_NAME}${RAILWAY_ENVIRONMENT_NAME}" in
+    *new-theme*|*new_theme*|*NEW-THEME*|*NEW_THEME*)
+      export WEB_BASE_URL="https://frontend-new-theme.up.railway.app"
+      echo ">>> WEB_BASE_URL defaulted for new-theme: $WEB_BASE_URL"
+      ;;
     *akmal*|*AKMAL*)
       export WEB_BASE_URL="https://frontend-akmal-dev.up.railway.app"
       echo ">>> WEB_BASE_URL defaulted for AKMAL-DEV: $WEB_BASE_URL"

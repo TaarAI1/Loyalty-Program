@@ -372,7 +372,12 @@ export class PointsService {
           configuredTemplate: waConfig.templateTierUpgrade,
           customerName: result.customer.name,
           vars: {
-            sms_invoice:     String(result.transaction.saleAmount  || 0),
+            // Prefer gross (incl. tax) for WhatsApp purchase amount; fall back to sale/net
+            sms_invoice:     String(
+              result.transaction.grossAmount ??
+              result.transaction.saleAmount ??
+              0,
+            ),
             sms_no:          result.transaction.receiptNo           || result.transaction.retailproTransactionId || 'N/A',
             points_earned:   String(result.pointsEarned            ?? 0),
             points_redeemed: String(result.redeemPoints            ?? 0),
