@@ -19,7 +19,7 @@ import {
   formatDate,
   formatDateTime,
 } from '@/lib/utils';
-import { ArrowLeft, MessageCircle, Edit2, ChevronLeft, ChevronRight, Gift, Zap, ShoppingBag, Star, RotateCcw, BarChart2, Calendar, ChevronDown, ChevronUp, Package, RefreshCw, TrendingUp, MapPin, Building2, Users, StickyNote, Trash2, Clock, Trophy, AlertTriangle, UserX, Flame, Sparkles, UserCheck, MessageSquare, Eye, Phone } from 'lucide-react';
+import { ArrowLeft, MessageCircle, Edit2, ChevronLeft, ChevronRight, Gift, Zap, ShoppingBag, Star, RotateCcw, BarChart2, Calendar, ChevronDown, ChevronUp, Package, RefreshCw, TrendingUp, Building2, Users, StickyNote, Trash2, Clock, Trophy, AlertTriangle, UserX, Flame, Sparkles, UserCheck, MessageSquare, Eye, Phone } from 'lucide-react';
 import Link from 'next/link';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
@@ -243,8 +243,15 @@ export default function CustomerDetailPage() {
     return (
       <div className="space-y-4">
         <Skeleton className="h-8 w-48" />
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          {[...Array(5)].map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          <div className="xl:col-span-5 grid grid-cols-2 gap-3">
+            {[...Array(5)].map((_, i) => (
+              <Skeleton key={i} className={`h-28 w-full rounded-xl ${i === 4 ? 'col-span-2' : ''}`} />
+            ))}
+          </div>
+          <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-40 w-full rounded-xl" />)}
+          </div>
         </div>
         <Skeleton className="h-40 w-full" />
         <Skeleton className="h-64 w-full" />
@@ -341,23 +348,129 @@ export default function CustomerDetailPage() {
         </div>
       </div>
 
-      {/* Summary Stat Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
-        {statCards.map((card) => (
-          <Card key={card.label} className="overflow-hidden hover:shadow-md transition-all">
-            <div className="h-0.5 w-full" style={{ background: card.accent }} />
-            <CardContent className="p-4 space-y-2.5">
-              <div className={`w-8 h-8 rounded-lg ${card.bg} flex items-center justify-center`}>
-                <card.icon className={`w-4 h-4 ${card.iconColor}`} />
-              </div>
-              <div>
-                <p className="text-[19px] font-black text-[#000820] tabular-nums leading-tight">{card.value}</p>
-                <p className="text-[11px] font-semibold text-slate-500 mt-0.5">{card.label}</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">{card.sub}</p>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+      {/* Top row: metric cards (left) + ICP / Demographics / Strategic Insights (right) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Left — summary metrics */}
+        <div className="xl:col-span-5 grid grid-cols-2 gap-3 content-start auto-rows-fr">
+          {statCards.map((card, index) => (
+            <Card
+              key={card.label}
+              className={`overflow-hidden hover:shadow-md transition-all h-full ${index === 4 ? 'col-span-2' : ''}`}
+            >
+              <div className="h-0.5 w-full" style={{ background: card.accent }} />
+              <CardContent className={`p-3.5 space-y-2 ${index === 4 ? 'sm:flex sm:items-center sm:gap-4 sm:space-y-0' : ''}`}>
+                <div className={`w-8 h-8 rounded-lg ${card.bg} flex items-center justify-center shrink-0`}>
+                  <card.icon className={`w-4 h-4 ${card.iconColor}`} />
+                </div>
+                <div className={index === 4 ? 'sm:flex sm:items-baseline sm:gap-3 sm:flex-1' : ''}>
+                  <p className="text-[17px] font-black text-[#000820] tabular-nums leading-tight">{card.value}</p>
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-500 mt-0.5 sm:mt-0">{card.label}</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">{card.sub}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        {/* Right — ICP Persona, Demographics, Strategic Insights */}
+        <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-3 gap-3 min-h-0">
+          {customer?.persona ? (() => {
+            const p = customer.persona as {
+              label: string; summary: string; insights: { issue: string; strategy: string }[]; actionItems: string[];
+              daysSinceVisit: number | null; redemptionRate: number; preferredStore: string | null;
+              preferredDay: string | null; redeemerType: string; enrolledDaysAgo: number;
+              age: number | null; generation: string | null; birthdayDaysLeft: number | null;
+              nextExpiryDate: string | null; nextExpiryPoints: number | null;
+            };
+            const badgeConfig: Record<string, { icon: React.ReactNode; color: string; bg: string; border: string }> = {
+              'Champion':    { icon: <Trophy className="w-5 h-5" />,        color: 'text-[#3F5A10]', bg: 'bg-[#F4FCE3]',  border: 'border-[#B9EB32]/40' },
+              'Loyal':       { icon: <UserCheck className="w-5 h-5" />,     color: 'text-green-700',  bg: 'bg-green-50',   border: 'border-green-200' },
+              'Promising':   { icon: <Sparkles className="w-5 h-5" />,      color: 'text-blue-700',   bg: 'bg-blue-50',    border: 'border-blue-200' },
+              'At Risk':     { icon: <AlertTriangle className="w-5 h-5" />, color: 'text-orange-700', bg: 'bg-orange-50',  border: 'border-orange-200' },
+              'Cannot Lose': { icon: <Flame className="w-5 h-5" />,         color: 'text-purple-700', bg: 'bg-purple-50',  border: 'border-purple-200' },
+              'Lost':        { icon: <UserX className="w-5 h-5" />,         color: 'text-red-700',    bg: 'bg-red-50',     border: 'border-red-200' },
+              'New':         { icon: <Star className="w-5 h-5" />,          color: 'text-sky-700',    bg: 'bg-sky-50',     border: 'border-sky-200' },
+            };
+            const bc = badgeConfig[p.label] ?? badgeConfig['New'];
+            return (
+              <>
+                <div className={`rounded-xl border p-3.5 space-y-2.5 h-full flex flex-col ${bc.bg} ${bc.border}`}>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">ICP Persona</p>
+                  <div className={`flex items-center gap-2 font-bold text-base ${bc.color}`}>
+                    {bc.icon} {p.label}
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4 flex-1">{p.summary}</p>
+                  <div className="flex flex-wrap gap-1.5 pt-1 mt-auto">
+                    {p.daysSinceVisit !== null && (
+                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
+                        <Clock className="w-3 h-3" /> {p.daysSinceVisit}d since visit
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
+                      <RotateCcw className="w-3 h-3" /> {p.redemptionRate}% redeemed
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border p-3.5 space-y-2.5 bg-muted/20 h-full flex flex-col">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5" /> Demographics
+                  </p>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 flex-1 content-start">
+                    {[
+                      { label: 'Age', value: p.age != null ? `${p.age} yrs` : '—' },
+                      { label: 'Generation', value: p.generation ?? '—' },
+                      { label: 'Redeemer', value: p.redeemerType },
+                      { label: 'Occupation', value: (customer as any).occupation ?? '—' },
+                      { label: 'Marital', value: (customer as any).maritalStatus ?? '—' },
+                      { label: 'Enrolled', value: `${p.enrolledDaysAgo}d ago` },
+                    ].map(({ label, value }) => (
+                      <div key={label}>
+                        <p className="text-[10px] font-semibold text-muted-foreground">{label}</p>
+                        <p className="text-sm font-semibold truncate">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border p-3.5 space-y-2.5 bg-muted/20 h-full flex flex-col">
+                  <div className="space-y-1.5 flex-1">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5 text-green-500" /> Strategic Insights
+                    </p>
+                    <ul className="space-y-1.5">
+                      {(p.insights ?? []).slice(0, 2).map((insight, i) => (
+                        <li key={i} className="flex items-start gap-1.5 text-xs">
+                          <span className="mt-1 w-1.5 h-1.5 rounded-full bg-orange-400 flex-shrink-0" />
+                          <span className="font-semibold leading-snug line-clamp-3">{insight.strategy}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="space-y-1.5 pt-1.5 border-t border-border mt-auto">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-blue-500" /> Actions
+                    </p>
+                    <ul className="space-y-1">
+                      {(p.actionItems ?? []).slice(0, 2).map((item, i) => (
+                        <li key={i} className="flex items-start gap-1.5 text-xs">
+                          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-400 flex-shrink-0" />
+                          <span className="line-clamp-2">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </>
+            );
+          })() : (
+            <div className="md:col-span-3 rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground flex items-center justify-center">
+              Persona insights will appear once customer activity is available.
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Unified Customer Card */}
@@ -548,10 +661,9 @@ export default function CustomerDetailPage() {
                 </div>
 
                 {/* Row 2: profile details */}
-                <div className="grid grid-cols-4 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   {[
                     { label: 'Store', value: customer.store ?? '—', icon: Building2, iconBg: 'bg-orange-50', iconColor: 'text-orange-500' },
-                    { label: 'Region', value: customer.region ?? '—', icon: MapPin, iconBg: 'bg-pink-50', iconColor: 'text-pink-500' },
                     { label: 'Date of Birth', value: customer.dateOfBirth ? formatDate(customer.dateOfBirth) : '—', icon: Calendar, iconBg: 'bg-purple-50', iconColor: 'text-purple-500' },
                     { label: 'Gender', value: (customer as any).gender ?? '—', icon: Users, iconBg: 'bg-teal-50', iconColor: 'text-teal-500' },
                   ].map((item, i) => (
@@ -970,7 +1082,6 @@ export default function CustomerDetailPage() {
                 /* ── Location ── */
                 { label: 'City',                   value: (customer as any).city ?? '—' },
                 { label: 'Area / Neighborhood',    value: (customer as any).area ?? '—' },
-                { label: 'Region',                 value: customer.region ?? '—' },
                 { label: 'Home Address',           value: (customer as any).homeAddress ?? '—' },
                 { label: 'Delivery Address',       value: (customer as any).deliveryAddress ?? '—' },
                 /* ── Loyalty account ── */
@@ -1023,153 +1134,25 @@ export default function CustomerDetailPage() {
               );
             })()}
 
-            {/* ── Row 1: Persona ICP card + Demographics grid ── */}
+            {/* Departments — ICP / Demographics / Insights moved to page top */}
             {(() => {
-              const p = customer.persona as {
-                label: string; summary: string; insights: { issue: string; strategy: string }[]; actionItems: string[];
-                behaviors: string[]; personaTags: string[]; daysSinceVisit: number | null;
-                enrolledDaysAgo: number; redemptionRate: number; preferredStore: string | null;
-                preferredDay: string | null; redeemerType: string;
-                rfmScores: { recency: number; frequency: number; monetary: number };
-                age: number | null; generation: string | null; birthdayDaysLeft: number | null;
-                nextExpiryDate: string | null; nextExpiryPoints: number | null;
-              };
-              const badgeConfig: Record<string, { icon: React.ReactNode; color: string; bg: string; border: string }> = {
-                'Champion':    { icon: <Trophy className="w-5 h-5" />,        color: 'text-[#3F5A10]', bg: 'bg-[#F4FCE3]',  border: 'border-[#B9EB32]/40' },
-                'Loyal':       { icon: <UserCheck className="w-5 h-5" />,     color: 'text-green-700',  bg: 'bg-green-50',   border: 'border-green-200' },
-                'Promising':   { icon: <Sparkles className="w-5 h-5" />,      color: 'text-blue-700',   bg: 'bg-blue-50',    border: 'border-blue-200' },
-                'At Risk':     { icon: <AlertTriangle className="w-5 h-5" />, color: 'text-orange-700', bg: 'bg-orange-50',  border: 'border-orange-200' },
-                'Cannot Lose': { icon: <Flame className="w-5 h-5" />,         color: 'text-purple-700', bg: 'bg-purple-50',  border: 'border-purple-200' },
-                'Lost':        { icon: <UserX className="w-5 h-5" />,         color: 'text-red-700',    bg: 'bg-red-50',     border: 'border-red-200' },
-                'New':         { icon: <Star className="w-5 h-5" />,          color: 'text-sky-700',    bg: 'bg-sky-50',     border: 'border-sky-200' },
-              };
-              const bc = badgeConfig[p.label] ?? badgeConfig['New'];
-              const rfmData = [
-                { axis: 'Recency',   value: p.rfmScores.recency,   fullMark: 5 },
-                { axis: 'Frequency', value: p.rfmScores.frequency, fullMark: 5 },
-                { axis: 'Monetary',  value: p.rfmScores.monetary,  fullMark: 5 },
-              ];
               const dcsBreakdown = (customer as any).dcsBreakdown as { dscname: string; count: number; percentage: number }[] ?? [];
               const dotColors = ['bg-green-500','bg-blue-500','bg-purple-500','bg-red-400','bg-yellow-500','bg-orange-500','bg-pink-500'];
+              if (!dcsBreakdown.length) return null;
               return (
-                <div className="space-y-4">
-
-                  {/* ── Row 1: ICP Persona | Demographics | Strategic Insights — equal height ── */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-
-                    {/* ICP Persona */}
-                    <div className={`rounded-xl border p-3 space-y-2 ${bc.bg} ${bc.border}`}>
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">ICP Persona</p>
-                      <div className={`flex items-center gap-2 font-bold text-base ${bc.color}`}>
-                        {bc.icon} {p.label}
+                <div className="rounded-xl border border-border p-3 bg-muted/20">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2">Departments</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {dcsBreakdown.map((d, i) => (
+                      <div key={d.dscname} className="flex items-center gap-2.5 rounded-lg bg-background border border-border/60 px-3 py-2">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColors[i % dotColors.length]}`} />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold truncate">{d.dscname}</p>
+                          <p className="text-[11px] text-muted-foreground font-medium">{d.percentage}%</p>
+                        </div>
                       </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">{p.summary}</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {p.daysSinceVisit !== null && (
-                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
-                            <Clock className="w-3 h-3" /> {p.daysSinceVisit}d since visit
-                          </span>
-                        )}
-                        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
-                          <RotateCcw className="w-3 h-3" /> {p.redemptionRate}% redeemed
-                        </span>
-                        {p.preferredStore && (
-                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
-                            <Building2 className="w-3 h-3" /> {p.preferredStore}
-                          </span>
-                        )}
-                        {p.preferredDay && (
-                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-background/70 border border-border">
-                            <Calendar className="w-3 h-3" /> {p.preferredDay}s
-                          </span>
-                        )}
-                        {p.nextExpiryDate && (
-                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-orange-100 border border-orange-200 text-orange-700">
-                            <Zap className="w-3 h-3" /> {p.nextExpiryPoints} pts expiring {formatDate(p.nextExpiryDate)}
-                          </span>
-                        )}
-                        {p.birthdayDaysLeft !== null && p.birthdayDaysLeft <= 30 && (
-                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-pink-100 border border-pink-200 text-pink-700">
-                            🎂 Birthday in {p.birthdayDaysLeft}d
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Demographics */}
-                    <div className="rounded-xl border border-border p-3 space-y-2 bg-muted/20">
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5" /> Demographics
-                      </p>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
-                        {[
-                          { label: 'Age',        value: p.age != null ? `${p.age} yrs` : '—' },
-                          { label: 'Generation', value: p.generation ?? '—' },
-                          { label: 'Redeemer',   value: p.redeemerType },
-                          { label: 'Occupation', value: (customer as any).occupation ?? '—' },
-                          { label: 'Marital',    value: (customer as any).maritalStatus ?? '—' },
-                          { label: 'Enrolled',   value: `${p.enrolledDaysAgo}d ago` },
-                          { label: 'Redeem Rate',  value: `${p.redemptionRate}%` },
-                          { label: 'Pts Redeemed', value: formatNumber((customer as any).persona?.loyaltyStats?.pointsRedeemed ?? 0) },
-                        ].map(({ label, value }) => (
-                          <div key={label}>
-                            <p className="text-[10px] font-semibold text-muted-foreground">{label}</p>
-                            <p className="text-sm font-semibold">{value}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Strategic Insights + Recommended Actions */}
-                    <div className="rounded-xl border border-border p-3 space-y-2 bg-muted/20">
-                      <div className="space-y-1.5">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                          <TrendingUp className="w-3.5 h-3.5 text-green-500" /> Strategic Insights
-                        </p>
-                        <ul className="space-y-1.5">
-                          {p.insights.slice(0, 2).map((insight, i) => (
-                            <li key={i} className="flex items-start gap-1.5 text-xs">
-                              <span className="mt-1 w-1.5 h-1.5 rounded-full bg-orange-400 flex-shrink-0" />
-                              <span className="font-semibold leading-snug line-clamp-2">{insight.strategy}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                      <div className="space-y-1.5 pt-1.5 border-t border-border">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                          <Zap className="w-3.5 h-3.5 text-blue-500" /> Recommended Actions
-                        </p>
-                        <ul className="space-y-1">
-                          {p.actionItems.slice(0, 2).map((item, i) => (
-                            <li key={i} className="flex items-start gap-1.5 text-xs">
-                              <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-400 flex-shrink-0" />
-                              <span className="line-clamp-2">{item}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-
+                    ))}
                   </div>
-
-                  {/* ── Row 2: Departments — full width ── */}
-                  {dcsBreakdown.length > 0 && (
-                    <div className="rounded-xl border border-border p-3 bg-muted/20">
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2">Departments</p>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                        {dcsBreakdown.map((d, i) => (
-                          <div key={d.dscname} className="flex items-center gap-2.5 rounded-lg bg-background border border-border/60 px-3 py-2">
-                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColors[i % dotColors.length]}`} />
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold truncate">{d.dscname}</p>
-                              <p className="text-[11px] text-muted-foreground font-medium">{d.percentage}%</p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                 </div>
               );
             })()}
@@ -1526,7 +1509,7 @@ export default function CustomerDetailPage() {
         }
       >
         <div className="space-y-3">
-          {(['name', 'region', 'store'] as const).map((field) => (
+          {(['name', 'store'] as const).map((field) => (
             <div key={field} className="space-y-1">
               <Label className="capitalize">{field}</Label>
               <Input
@@ -1595,7 +1578,6 @@ export default function CustomerDetailPage() {
                 updateMutation.mutate({
                   name:        editForm.name        || undefined,
                   email:       editForm.email       || undefined,
-                  region:      editForm.region      || undefined,
                   store:       editForm.store       || undefined,
                   dateOfBirth: editForm.dateOfBirth || undefined,
                   gender:      (editForm.gender as 'Male' | 'Female' | 'Other') || undefined,

@@ -181,14 +181,10 @@ function defaultWahaText(kind: WahaMessageKind, name: string, vars: Record<strin
       return `Hi ${name}! Thanks for your purchase of ${amount}. Receipt: ${receipt}.${earnedLine}${redeemedLine} Available points: ${balance}.${survey}`;
     }
     case 'return': {
-      const reversed = vars.points_reversed || vars.points || '0';
-      const restored = vars.points_restored || '';
       const balance = vars.remaing_balance || vars.remaining_balance || vars.total_points || 'N/A';
       const amount = vars.sms_invoice || vars.return_amount || '';
       const amountLine = amount ? ` Return amount: ${amount}.` : '';
-      const restoredLine =
-        restored && restored !== '0' ? ` ${restored} redeemed points were restored.` : '';
-      return `Hi ${name}! Your return was processed.${amountLine} ${reversed} points were reversed.${restoredLine} Available points: ${balance}.`;
+      return `Hi ${name}! Your return was processed.${amountLine} Your loyalty points were not deducted. Available points: ${balance}.`;
     }
     case 'birthday':
       return `Happy Birthday ${name}! Enjoy a special offer from Loyalty Plus.`;

@@ -3,7 +3,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ConfigurationService } from '../configuration/configuration.service';
 import {
   calculatePoints,
-  calculateReturnPointsAllocation,
   formatPhoneNumber,
   isWahaProvider,
   resolveWebBaseUrl,
@@ -426,10 +425,9 @@ export class PointsService {
   }
 
   /**
-   * Process a return (full or partial):
-   * - Reverse earned points pro-rata against the original sale
-   * - Restore redeemed points pro-rata if the original sale used points
-   * - Cap so cumulative reverses never exceed original earn/redeem
+   * Process a return (full or partial).
+   * Business rule: do NOT deduct loyalty points on returns — only record the return
+   * and reduce lifetime sale for tier tracking. Points balance stays unchanged.
    */
   async processReturn(params: {
     retailproTransactionId: string;
@@ -465,8 +463,12 @@ export class PointsService {
       params.netAmount ?? params.grossAmount ?? params.returnAmount ?? 0,
     );
 
+    if (returnAmount <= 0) {
+      throw new BadRequestException('Return amount must be greater than zero.');
+    }
+
     const result = await this.prisma.$transaction(async (tx) => {
-      let customer = custSid
+      const customer = custSid
         ? await tx.customer.findFirst({
             where: {
               OR: [
@@ -483,7 +485,7 @@ export class PointsService {
 
       if (!customer) {
         throw new BadRequestException(
-          `Customer not found for return (mobile ${customerMobile}). Cannot reverse points without a loyalty account.`,
+          `Customer not found for return (mobile ${customerMobile}).`,
         );
       }
       if (customer.status === 'blocked') {
@@ -494,9 +496,8 @@ export class PointsService {
 
       const c = customer;
       const previousTierName = c.tier?.name ?? null;
-
-      // Prefer explicit original id; fall back to receipt_no / text hints not used
       const originalKey = originalTransactionId?.trim() || null;
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let original: any = null;
       if (originalKey) {
@@ -508,74 +509,21 @@ export class PointsService {
           },
         });
         if (!original) {
-          // Allow lookup without type filter for rows created before migration
           original = await (tx.transaction.findFirst as any)({
             where: { retailproTransactionId: originalKey, customerId: c.id },
           });
         }
       }
 
-      let pointsToReverse = 0;
-      let pointsToRestore = 0;
-      let ratio = 0;
-
-      if (original) {
-        const originalSale = Number(original.grossAmount ?? original.saleAmount ?? 0);
-        const alloc = calculateReturnPointsAllocation({
-          originalSaleAmount: originalSale,
-          originalPointsEarned: original.pointsEarned ?? 0,
-          originalPointsRedeemed: original.pointsRedeemed ?? 0,
-          alreadyReversedEarned: original.pointsReversed ?? 0,
-          alreadyRestoredRedeemed: original.redeemPointsRestored ?? 0,
-          returnAmount,
-        });
-        pointsToReverse = alloc.pointsToReverse;
-        pointsToRestore = alloc.pointsToRestore;
-        ratio = alloc.ratio;
-      } else {
-        // Fallback when Retail Pro did not send / we cannot find original sale:
-        // reverse points as if this return amount were earned at current tier %.
-        const rewardPct = Number(c.tier?.rewardPercentage ?? 0);
-        pointsToReverse = rewardPct > 0 ? calculatePoints(returnAmount, rewardPct) : 0;
-        pointsToRestore = 0;
-        ratio = 1;
-        this.logger.warn(
-          {
-            retailproTransactionId,
-            originalTransactionId: originalKey,
-            customerId: c.id,
-            pointsToReverse,
-          },
-          'Return without matching original sale — using tier% fallback reverse',
-        );
-      }
-
-      if (returnAmount <= 0 && pointsToReverse <= 0 && pointsToRestore <= 0) {
-        throw new BadRequestException('Return amount must be greater than zero.');
-      }
-
-      // Clamp reverse to available balance (customer may have spent points already)
-      if (pointsToReverse > c.totalPoints) {
-        this.logger.warn(
-          {
-            customerId: c.id,
-            requestedReverse: pointsToReverse,
-            available: c.totalPoints,
-            shortfall: pointsToReverse - c.totalPoints,
-          },
-          'Return reverse exceeds balance — clamping',
-        );
-        pointsToReverse = c.totalPoints;
-      }
-      const newTotalPoints = Math.max(0, c.totalPoints - pointsToReverse + pointsToRestore);
-
-      const newLifetimeSale = Math.max(
-        0,
-        Number(c.lifetimeSale) - returnAmount,
-      );
-      // lifetimePoints: reduce by reversed earn (never below 0)
-      const newLifetimePoints = Math.max(0, c.lifetimePoints - pointsToReverse);
-
+      // Policy: never deduct / restore points on return
+      const pointsToReverse = 0;
+      const pointsToRestore = 0;
+      const ratio = original
+        ? Math.min(1, returnAmount / Math.max(1, Number(original.grossAmount ?? original.saleAmount ?? 0)))
+        : 1;
+      const newTotalPoints = c.totalPoints;
+      const newLifetimeSale = Math.max(0, Number(c.lifetimeSale) - returnAmount);
+      const newLifetimePoints = c.lifetimePoints;
       const newTier = await this.determineTier(tx as typeof this.prisma, newLifetimeSale);
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -585,8 +533,8 @@ export class PointsService {
           customerId: c.id,
           transactionDate: params.transactionDate,
           saleAmount: returnAmount,
-          pointsEarned: -pointsToReverse,
-          pointsRedeemed: -pointsToRestore, // negative = restored on return row
+          pointsEarned: 0,
+          pointsRedeemed: 0,
           redemptionAmount: 0,
           transactionType: 'return',
           originalRetailproId: original?.retailproTransactionId ?? originalKey,
@@ -642,70 +590,17 @@ export class PointsService {
         });
       }
 
-      let running = c.totalPoints;
-      if (pointsToReverse > 0) {
-        running = Math.max(0, running - pointsToReverse);
-        await tx.pointsLedger.create({
-          data: {
-            customerId: c.id,
-            transactionId: returnTx.id,
-            pointsChange: -pointsToReverse,
-            runningBalance: running,
-            reason: 'RETURN',
-            referenceId: original?.retailproTransactionId ?? originalKey ?? retailproTransactionId,
-            notes: `Return reverse (${Math.round(ratio * 100)}% of original sale)`,
-          },
-        });
-        await this.consumePointsFIFO(tx, c.id, pointsToReverse);
-      }
-
-      if (pointsToRestore > 0) {
-        running = running + pointsToRestore;
-        await tx.pointsLedger.create({
-          data: {
-            customerId: c.id,
-            transactionId: returnTx.id,
-            pointsChange: pointsToRestore,
-            runningBalance: running,
-            reason: 'RETURN_REDEEM_RESTORE',
-            referenceId: original?.retailproTransactionId ?? originalKey ?? retailproTransactionId,
-            notes: 'Restored points that were redeemed on the original sale',
-          },
-        });
-        // Put restored points into a short expiry window batch so they remain spendable
-        const emailCfg = await tx.emailConfig.findFirst({ where: { id: 1 } });
-        const windowValue = emailCfg?.expiryWindowValue ?? 365;
-        const windowUnit = emailCfg?.expiryWindowUnit ?? 'days';
-        const msMap: Record<string, number> = {
-          minutes: 60 * 1000,
-          hours: 60 * 60 * 1000,
-          days: 24 * 60 * 60 * 1000,
-        };
-        const today = new Date();
-        const expiryDate = new Date(
-          today.getTime() + windowValue * (msMap[windowUnit] ?? msMap['days']),
-        );
-        await tx.pointsExpiry.create({
-          data: {
-            customerId: c.id,
-            pointsAmount: pointsToRestore,
-            pointsRemaining: pointsToRestore,
-            earningDate: today,
-            expiryDate,
-          },
-        });
-      }
-
-      if (original) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await (tx.transaction.update as any)({
-          where: { id: original.id },
-          data: {
-            pointsReversed: (original.pointsReversed ?? 0) + pointsToReverse,
-            redeemPointsRestored: (original.redeemPointsRestored ?? 0) + pointsToRestore,
-          },
-        });
-      }
+      await tx.pointsLedger.create({
+        data: {
+          customerId: c.id,
+          transactionId: returnTx.id,
+          pointsChange: 0,
+          runningBalance: newTotalPoints,
+          reason: 'RETURN_NO_DEDUCT',
+          referenceId: original?.retailproTransactionId ?? originalKey ?? retailproTransactionId,
+          notes: 'Return recorded — loyalty points not deducted per policy',
+        },
+      });
 
       this.logger.log(
         {
@@ -714,11 +609,10 @@ export class PointsService {
           originalTransactionId: original?.retailproTransactionId ?? originalKey,
           returnAmount,
           pointsToReverse,
-          pointsToRestore,
           newTotalPoints,
           ratio,
         },
-        'Return points processed',
+        'Return recorded without points deduction',
       );
 
       return {
@@ -734,7 +628,6 @@ export class PointsService {
       };
     });
 
-    // WhatsApp return notification (sync via WAHA like sales)
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
       if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || isWahaProvider(waConfig.apiProvider))) {
@@ -747,8 +640,8 @@ export class PointsService {
           vars: {
             sms_invoice: String(result.returnAmount || 0),
             return_amount: String(result.returnAmount || 0),
-            points_reversed: String(result.pointsToReverse ?? 0),
-            points_restored: String(result.pointsToRestore ?? 0),
+            points_reversed: '0',
+            points_restored: '0',
             remaing_balance: String(result.newTotalPoints ?? 0),
             total_points: String(result.newTotalPoints ?? 0),
           },
@@ -762,8 +655,8 @@ export class PointsService {
 
     return {
       success: true,
-      pointsReversed: result.pointsToReverse,
-      pointsRestored: result.pointsToRestore,
+      pointsReversed: 0,
+      pointsRestored: 0,
       newBalance: result.newTotalPoints,
       newTier: result.newTier.name,
       previousTier: result.previousTierName,
