@@ -243,14 +243,12 @@ export default function CustomerDetailPage() {
     return (
       <div className="space-y-4">
         <Skeleton className="h-8 w-48" />
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <div className="xl:col-span-5 grid grid-cols-2 gap-3">
-            {[...Array(5)].map((_, i) => (
-              <Skeleton key={i} className={`h-28 w-full rounded-xl ${i === 4 ? 'col-span-2' : ''}`} />
-            ))}
-          </div>
-          <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-40 w-full rounded-xl" />)}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+            {[...Array(5)].map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-xl" />)}
           </div>
         </div>
         <Skeleton className="h-40 w-full" />
@@ -348,34 +346,9 @@ export default function CustomerDetailPage() {
         </div>
       </div>
 
-      {/* Top row: metric cards (left) + ICP / Demographics / Strategic Insights (right) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Left — summary metrics */}
-        <div className="xl:col-span-5 grid grid-cols-2 gap-3 content-start auto-rows-fr">
-          {statCards.map((card, index) => (
-            <Card
-              key={card.label}
-              className={`overflow-hidden hover:shadow-md transition-all h-full ${index === 4 ? 'col-span-2' : ''}`}
-            >
-              <div className="h-0.5 w-full" style={{ background: card.accent }} />
-              <CardContent className={`p-3.5 space-y-2 ${index === 4 ? 'sm:flex sm:items-center sm:gap-4 sm:space-y-0' : ''}`}>
-                <div className={`w-8 h-8 rounded-lg ${card.bg} flex items-center justify-center shrink-0`}>
-                  <card.icon className={`w-4 h-4 ${card.iconColor}`} />
-                </div>
-                <div className={index === 4 ? 'sm:flex sm:items-baseline sm:gap-3 sm:flex-1' : ''}>
-                  <p className="text-[17px] font-black text-[#000820] tabular-nums leading-tight">{card.value}</p>
-                  <div>
-                    <p className="text-[11px] font-semibold text-slate-500 mt-0.5 sm:mt-0">{card.label}</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">{card.sub}</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        {/* Right — ICP Persona, Demographics, Strategic Insights */}
-        <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-3 gap-3 min-h-0">
+      {/* Row 1: ICP / Demographics / Strategic Insights — Row 2: metric cards */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch">
           {customer?.persona ? (() => {
             const p = customer.persona as {
               label: string; summary: string; insights: { issue: string; strategy: string }[]; actionItems: string[];
@@ -470,6 +443,24 @@ export default function CustomerDetailPage() {
               Persona insights will appear once customer activity is available.
             </div>
           )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+          {statCards.map((card) => (
+            <Card key={card.label} className="overflow-hidden hover:shadow-md transition-all h-full">
+              <div className="h-0.5 w-full" style={{ background: card.accent }} />
+              <CardContent className="p-3.5 space-y-2">
+                <div className={`w-8 h-8 rounded-lg ${card.bg} flex items-center justify-center`}>
+                  <card.icon className={`w-4 h-4 ${card.iconColor}`} />
+                </div>
+                <div>
+                  <p className="text-[17px] font-black text-[#000820] tabular-nums leading-tight">{card.value}</p>
+                  <p className="text-[11px] font-semibold text-slate-500 mt-0.5">{card.label}</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-1">{card.sub}</p>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
       </div>
 
