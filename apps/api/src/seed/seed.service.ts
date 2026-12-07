@@ -128,8 +128,8 @@ export class SeedService {
     }
     try {
       await this.ensureTiers();
+      await this.ensureWebSurveyForm(force);
       await this.doSeedIfEmpty(force);
-      await this.ensureWebSurveyForm();
       this.lastSeedError = null;
       this.lastSeedAt = new Date().toISOString();
     } catch (err) {
@@ -143,8 +143,9 @@ export class SeedService {
   /** Admin-triggered full demo reseed. Throws on failure so the API can return the error. */
   async forceSeedDemo() {
     await this.ensureTiers();
-    await this.doSeedIfEmpty(true);
+    // Survey first so customer feedback rows can attach to the active web form
     const survey = await this.ensureWebSurveyForm(true);
+    await this.doSeedIfEmpty(true);
     this.lastSeedError = null;
     this.lastSeedAt = new Date().toISOString();
     const customers = await this.prisma.customer.count({
@@ -284,20 +285,64 @@ export class SeedService {
     this.logger.log('Clearing seed demo data for reseed…');
     const seedCustomers = await this.prisma.customer.findMany({
       where: { retailproId: { startsWith: 'RP-' } },
-      select: { id: true },
+      select: { id: true, mobileNumber: true, retailproId: true },
     });
     const seedIds = seedCustomers.map((c) => c.id);
+    const phones = seedCustomers.map((c) => c.mobileNumber).filter(Boolean);
+    const retailproIds = seedCustomers
+      .map((c) => c.retailproId)
+      .filter((id): id is string => !!id);
+
+    if (phones.length > 0 || retailproIds.length > 0) {
+      await this.prisma.formResponse.deleteMany({
+        where: {
+          OR: [
+            ...(phones.length ? [{ customerPhone: { in: phones } }] : []),
+            ...(retailproIds.length ? [{ retailproId: { in: retailproIds } }] : []),
+            { transactionId: { startsWith: 'SEED-' } },
+          ],
+        },
+      });
+    } else {
+      await this.prisma.formResponse.deleteMany({
+        where: { transactionId: { startsWith: 'SEED-' } },
+      });
+    }
+
     if (seedIds.length > 0) {
       await this.prisma.customerNote.deleteMany({ where: { customerId: { in: seedIds } } });
       await this.prisma.pointsExpiry.deleteMany({ where: { customerId: { in: seedIds } } });
       await this.prisma.pointsLedger.deleteMany({ where: { customerId: { in: seedIds } } });
       await this.prisma.notificationLog.deleteMany({ where: { customerId: { in: seedIds } } });
+      // transaction_items cascade when transactions are deleted
       await this.prisma.transaction.deleteMany({ where: { customerId: { in: seedIds } } });
       await this.prisma.customer.deleteMany({ where: { id: { in: seedIds } } });
     }
     await this.prisma.transaction.deleteMany({
       where: { retailproTransactionId: { startsWith: 'SEED-' } },
     });
+  }
+
+  /** FIFO consume points from active expiry batches (for demo redemptions). */
+  private async consumeExpiryBatches(
+    customerId: string,
+    pointsToConsume: number,
+  ): Promise<void> {
+    if (pointsToConsume <= 0) return;
+    const batches = await this.prisma.pointsExpiry.findMany({
+      where: { customerId, isExpired: false, pointsRemaining: { gt: 0 } },
+      orderBy: { expiryDate: 'asc' },
+    });
+    let left = pointsToConsume;
+    for (const batch of batches) {
+      if (left <= 0) break;
+      const take = Math.min(batch.pointsRemaining, left);
+      await this.prisma.pointsExpiry.update({
+        where: { id: batch.id },
+        data: { pointsRemaining: batch.pointsRemaining - take },
+      });
+      left -= take;
+    }
   }
 
   private async doSeedIfEmpty(force = process.env.FORCE_DEMO_SEED === '1') {
@@ -350,6 +395,11 @@ export class SeedService {
     const getRewardPct = (tier: { rewardPercentage: unknown }) => Number(tier.rewardPercentage);
 
     const seedStamp = Date.now();
+    const activeWebForm = await this.prisma.surveyForm.findFirst({
+      where: { type: 'web', status: 'active' },
+      select: { id: true },
+    });
+    const webFormId = activeWebForm?.id ?? (await this.ensureWebSurveyForm()).formId;
 
     for (let i = 0; i < CUSTOMERS.length; i++) {
       const c = CUSTOMERS[i];
@@ -360,19 +410,7 @@ export class SeedService {
         ([amount, daysAgo]) => [Math.round(Number(amount) * amountBoost), daysAgo] as const,
       );
 
-      let totalPoints = 0;
-      let lifetimeSale = 0;
-
-      for (const [amount] of txSlice) {
-        const tierAtTime = getTierBySpend(lifetimeSale);
-        const pts = Math.round((Number(amount) * getRewardPct(tierAtTime)) / 100);
-        totalPoints += pts;
-        lifetimeSale += Number(amount);
-      }
-
-      const finalTier = getTierBySpend(lifetimeSale);
-      const lastVisitDays = Number(txSlice[txSlice.length - 1][1]);
-
+      // Create customer with placeholder points; finalize after activity loop
       const customer = await this.prisma.customer.create({
         data: {
           retailproId: `RP-${1000 + i}`,
@@ -390,48 +428,85 @@ export class SeedService {
           maritalStatus: c.maritalStatus,
           preferredChannel: c.preferredChannel,
           nationality: 'Pakistani',
+          preferredName: c.name.split(' ')[0],
+          homeAddress: `${c.area}, ${c.city}`,
+          deliveryAddress: `${c.area}, ${c.city}`,
           segment: c.segment,
           engagementScore: Math.min(100, 20 + txSlice.length * 8 + (c.segment === 'champion' ? 25 : 0)),
-          tierId: finalTier.id,
-          totalPoints,
-          lifetimePoints: totalPoints,
-          lifetimeSale,
-          lastVisitDate: this.daysAgo(lastVisitDays),
+          tierId: tiers[0].id,
+          totalPoints: 0,
+          lifetimePoints: 0,
+          lifetimeSale: 0,
+          lastVisitDate: this.daysAgo(Number(txSlice[txSlice.length - 1][1])),
           isActive: true,
           status: 'active',
         },
       });
 
-      await this.prisma.customerNote.create({
+      await this.prisma.customerNote.createMany({
+        data: [
+          {
+            customerId: customer.id,
+            body: `Demo note: Prefers ${c.store}. Segment=${c.segment}.`,
+            addedBy: 'seed',
+          },
+          {
+            customerId: customer.id,
+            body: `Reach on ${c.preferredChannel}. Occupation: ${c.occupation}.`,
+            addedBy: 'seed',
+          },
+        ],
+      });
+
+      // Welcome / registration WhatsApp
+      await this.prisma.notificationLog.create({
         data: {
           customerId: customer.id,
-          body: `Demo note: Prefers ${c.store}. Segment=${c.segment}.`,
-          addedBy: 'seed',
+          type: 'registration',
+          channel: 'whatsapp',
+          recipient: `92${c.mobile}`,
+          content: `Hi ${c.name}! Welcome to Loyalty Plus.`,
+          status: 'sent',
+          sentAt: this.daysAgo(Number(txSlice[0][1]) + 1),
         },
       });
 
       let runningBalance = 0;
+      let lifetimePoints = 0;
       let runningSpend = 0;
+      const saleTxIds: { id: string; retailproId: string; amount: number; pointsEarned: number; date: Date }[] = [];
+
       for (let j = 0; j < txSlice.length; j++) {
         const [amount, daysAgo] = txSlice[j];
         const tierAtTime = getTierBySpend(runningSpend);
         const pts = Math.round((Number(amount) * getRewardPct(tierAtTime)) / 100);
-        runningBalance += pts;
-        runningSpend += Number(amount);
-
         const txDate = this.daysAgo(daysAgo as number);
         const taxAmount = Math.round(Number(amount) * 0.05 * 100) / 100;
         const grossAmount = Math.round((Number(amount) + taxAmount) * 100) / 100;
+        const retailproTxId = `SEED-${seedStamp}-${i}-${j}`;
+
+        // Optional redemption on every 3rd sale once balance exists
+        let pointsRedeemed = 0;
+        let redemptionAmount = 0;
+        if (j > 0 && j % 3 === 2 && runningBalance >= 200) {
+          pointsRedeemed = Math.min(500, Math.floor(runningBalance * 0.15));
+          redemptionAmount = pointsRedeemed; // 1 pt ≈ Rs 1 demo value
+        }
+
+        lifetimePoints += pts;
+        runningSpend += Number(amount);
+        runningBalance += pts;
 
         const tx = await this.prisma.transaction.create({
           data: {
-            retailproTransactionId: `SEED-${seedStamp}-${i}-${j}`,
+            retailproTransactionId: retailproTxId,
             customerId: customer.id,
             transactionDate: txDate,
             saleAmount: amount as number,
             pointsEarned: pts,
-            pointsRedeemed: 0,
-            redemptionAmount: 0,
+            pointsRedeemed,
+            redemptionAmount,
+            transactionType: 'sale',
             receiptNo: `REC-${10000 + i * 20 + j}`,
             store: c.store,
             region: c.region,
@@ -441,6 +516,13 @@ export class SeedService {
             totalDiscount: j % 4 === 0 ? 500 : 0,
             status: 'completed',
           },
+        });
+        saleTxIds.push({
+          id: tx.id,
+          retailproId: retailproTxId,
+          amount: Number(amount),
+          pointsEarned: pts,
+          date: txDate,
         });
 
         // 1–3 line items per transaction
@@ -479,13 +561,20 @@ export class SeedService {
             pointsChange: pts,
             runningBalance,
             reason: 'purchase',
-            referenceId: tx.id,
+            referenceId: retailproTxId,
+            notes: `Earned ${pts} pts on sale ${retailproTxId}`,
             createdAt: txDate,
           },
         });
 
+        // Expiry batch — first sale near expiry; others +1 year
         const expiryDate = new Date(txDate);
-        expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+        if (j === 0) {
+          expiryDate.setDate(expiryDate.getDate() + 20);
+        } else {
+          expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+        }
+
         await this.prisma.pointsExpiry.create({
           data: {
             customerId: customer.id,
@@ -494,11 +583,185 @@ export class SeedService {
             earningDate: txDate,
             expiryDate,
             isExpired: false,
+            notificationSent7d: j === 0,
+            notificationSent3d: false,
+            notificationSent1d: false,
+          },
+        });
+
+        if (pointsRedeemed > 0) {
+          runningBalance -= pointsRedeemed;
+          await this.prisma.pointsLedger.create({
+            data: {
+              customerId: customer.id,
+              transactionId: tx.id,
+              pointsChange: -pointsRedeemed,
+              runningBalance,
+              reason: 'redemption',
+              referenceId: retailproTxId,
+              notes: `Redeemed ${pointsRedeemed} pts`,
+              createdAt: new Date(txDate.getTime() + 60_000),
+            },
+          });
+          await this.consumeExpiryBatches(customer.id, pointsRedeemed);
+          await this.prisma.notificationLog.create({
+            data: {
+              customerId: customer.id,
+              type: 'redemption',
+              channel: 'whatsapp',
+              recipient: `92${c.mobile}`,
+              content: `Hi ${c.name}! You redeemed ${pointsRedeemed} points. Available points: ${runningBalance}.`,
+              status: 'sent',
+              sentAt: txDate,
+            },
+          });
+        }
+
+        await this.prisma.notificationLog.create({
+          data: {
+            customerId: customer.id,
+            type: 'points_earned',
+            channel: 'whatsapp',
+            recipient: `92${c.mobile}`,
+            content: `Hi ${c.name}! Thanks for your purchase of ${amount}. You earned ${pts} points. Available points: ${runningBalance}.`,
+            status: 'sent',
+            sentAt: txDate,
           },
         });
       }
 
-      this.logger.log(`Seeded customer: ${c.name} (${finalTier.name}, ${totalPoints} pts)`);
+      // Partial return against the first sale (no points deducted)
+      if (saleTxIds.length >= 2) {
+        const original = saleTxIds[0];
+        const returnAmount = Math.round(original.amount * 0.35);
+        const returnDate = this.daysAgo(Math.max(1, Math.floor((Date.now() - original.date.getTime()) / 86400000) - 5));
+        const returnTax = Math.round(returnAmount * 0.05 * 100) / 100;
+        const returnGross = Math.round((returnAmount + returnTax) * 100) / 100;
+        const returnRpId = `SEED-${seedStamp}-${i}-RET`;
+
+        const returnTx = await this.prisma.transaction.create({
+          data: {
+            retailproTransactionId: returnRpId,
+            customerId: customer.id,
+            transactionDate: returnDate,
+            saleAmount: returnAmount,
+            pointsEarned: 0,
+            pointsRedeemed: 0,
+            redemptionAmount: 0,
+            transactionType: 'return',
+            originalRetailproId: original.retailproId,
+            receiptNo: `RET-${10000 + i}`,
+            store: c.store,
+            region: c.region,
+            outlet: c.store,
+            taxAmount: returnTax,
+            grossAmount: returnGross,
+            status: 'completed',
+            text: 'Partial return — demo seed',
+          },
+        });
+
+        const returnProduct = PRODUCTS[i % PRODUCTS.length];
+        await this.prisma.transactionItem.create({
+          data: {
+            transactionId: returnTx.id,
+            sku: returnProduct.sku,
+            description: `${returnProduct.description} (returned)`,
+            qty: 1,
+            unitPrice: returnAmount,
+            totalPrice: returnAmount,
+            taxAmount: returnTax,
+            grossAmount: returnGross,
+            netAmount: returnAmount,
+            dcs: { dept: 'APPAREL', class: 'RETURNS', subclass: 'PARTIAL' },
+          },
+        });
+
+        await this.prisma.pointsLedger.create({
+          data: {
+            customerId: customer.id,
+            transactionId: returnTx.id,
+            pointsChange: 0,
+            runningBalance,
+            reason: 'RETURN_NO_DEDUCT',
+            referenceId: original.retailproId,
+            notes: 'Return recorded — loyalty points not deducted per policy',
+            createdAt: returnDate,
+          },
+        });
+
+        await this.prisma.notificationLog.create({
+          data: {
+            customerId: customer.id,
+            type: 'return',
+            channel: 'whatsapp',
+            recipient: `92${c.mobile}`,
+            content: `Hi ${c.name}! Your return was processed. Return amount: ${returnAmount}. Your loyalty points were not deducted. Available points: ${runningBalance}.`,
+            status: 'sent',
+            sentAt: returnDate,
+          },
+        });
+
+        runningSpend = Math.max(0, runningSpend - returnAmount);
+      }
+
+      // Near-expiry reminder for champions / loyal
+      if (c.segment === 'champion' || c.segment === 'loyal' || i % 2 === 0) {
+        await this.prisma.notificationLog.create({
+          data: {
+            customerId: customer.id,
+            type: 'points_expiry',
+            channel: 'whatsapp',
+            recipient: `92${c.mobile}`,
+            content: `Hi ${c.name}, some of your Loyalty Plus points expire soon. Redeem them soon!`,
+            status: 'sent',
+            sentAt: this.daysAgo(2),
+          },
+        });
+      }
+
+      // Web survey feedback (linked by phone + retailpro id)
+      if (webFormId != null) {
+        await this.prisma.formResponse.create({
+          data: {
+            formId: webFormId,
+            deviceId: null,
+            customerName: c.name,
+            customerPhone: c.mobile,
+            transactionId: saleTxIds[saleTxIds.length - 1]?.retailproId ?? `SEED-${seedStamp}-${i}-FB`,
+            retailproId: customer.retailproId,
+            answers: {
+              q1: 4 + (i % 2),
+              q2: 5,
+              q3: 4,
+              q4: 3 + (i % 3),
+              q5: 4,
+              q6: '🙂',
+              q7: true,
+              q8: 'Staff service',
+              q9: `Loved the experience at ${c.store}`,
+              q10: 'Keep the WhatsApp offers coming',
+            },
+            submittedAt: this.daysAgo(1 + (i % 5)),
+          },
+        });
+      }
+
+      const finalTier = getTierBySpend(runningSpend);
+      await this.prisma.customer.update({
+        where: { id: customer.id },
+        data: {
+          totalPoints: runningBalance,
+          lifetimePoints,
+          lifetimeSale: runningSpend,
+          tierId: finalTier.id,
+          lastVisitDate: saleTxIds[saleTxIds.length - 1]?.date ?? customer.lastVisitDate,
+        },
+      });
+
+      this.logger.log(
+        `Seeded customer: ${c.name} (${finalTier.name}, bal=${runningBalance}, lifePts=${lifetimePoints}, spend=${runningSpend})`,
+      );
     }
 
     this.logger.log(`Test data seeded successfully (${CUSTOMERS.length} customers)`);
