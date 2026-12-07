@@ -549,7 +549,20 @@ export class SeedService {
               taxAmount: Math.round(lineTotal * 0.05 * 100) / 100,
               grossAmount: Math.round(lineTotal * 1.05 * 100) / 100,
               netAmount: lineTotal,
-              dcs: { dept: 'APPAREL', class: 'MENS', subclass: 'CASUAL' },
+              dcs: [
+                {
+                  dscname: product.description.includes('Shirt') || product.description.includes('Hoodie')
+                    ? 'Apparel'
+                    : product.description.includes('Shoe') || product.description.includes('Belt')
+                      ? 'Footwear & Accessories'
+                      : product.description.includes('Watch') || product.description.includes('Bag')
+                        ? 'Accessories'
+                        : 'Lifestyle',
+                  dept: 'APPAREL',
+                  class: 'MENS',
+                  subclass: 'CASUAL',
+                },
+              ],
             },
           });
         }
@@ -673,7 +686,14 @@ export class SeedService {
             taxAmount: returnTax,
             grossAmount: returnGross,
             netAmount: returnAmount,
-            dcs: { dept: 'APPAREL', class: 'RETURNS', subclass: 'PARTIAL' },
+            dcs: [
+              {
+                dscname: 'Returns',
+                dept: 'APPAREL',
+                class: 'RETURNS',
+                subclass: 'PARTIAL',
+              },
+            ],
           },
         });
 

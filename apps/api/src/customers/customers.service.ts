@@ -490,7 +490,7 @@ export class CustomersService {
       nextExpiryPoints: nextExpiry?.pointsRemaining ?? null,
     };
 
-    // DCS department breakdown
+    // DCS department breakdown (only array-shaped dcs JSON)
     const dcsRaw = await this.prisma.$queryRaw<{ dscname: string; count: number }[]>`
       SELECT dcs_item->>'dscname' AS dscname, COUNT(*)::int AS count
       FROM transaction_items ti
@@ -498,6 +498,7 @@ export class CustomersService {
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${id}::uuid
         AND ti.dcs IS NOT NULL
+        AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL
         AND dcs_item->>'dscname' != ''
       GROUP BY dcs_item->>'dscname'
@@ -730,6 +731,7 @@ export class CustomersService {
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${customerId}::uuid
         AND ti.dcs IS NOT NULL
+        AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL
         AND dcs_item->>'dscname' != ''
       GROUP BY dcs_item->>'dscname'
