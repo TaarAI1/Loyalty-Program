@@ -108,7 +108,7 @@ This starts:
 
 | Variable | Description | Required |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | API base URL (e.g. https://your-api.railway.app/api) | ✅ |
+| `NEXT_PUBLIC_API_URL` | API base URL (e.g. https://loyaltyplus-api.taar.uk/api) | ✅ |
 | `NEXT_PUBLIC_API_KEY` | API key matching `API_KEY` on the API service | ✅ |
 
 ## API Endpoints

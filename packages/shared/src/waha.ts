@@ -2,8 +2,8 @@
 
 export const WAHA_DEFAULT_SESSION = 'Taar_Consulting';
 
-const PRODUCTION_WEB_BASE = 'https://loyaltyplus.myomniconnect.net';
-const AKMAL_DEV_WEB_BASE = 'https://frontend-akmal-dev.up.railway.app';
+const PRODUCTION_WEB_BASE = 'https://loyaltyplus.taar.uk';
+const AKMAL_DEV_WEB_BASE = 'https://loyaltyplus.taar.uk';
 /** Survey host for the new-theme stack (API: backend-new-theme.up.railway.app) */
 const NEW_THEME_WEB_BASE = 'https://frontend-new-theme.up.railway.app';
 
@@ -45,11 +45,11 @@ export function resolveWebBaseUrl(
   const newThemeCors = corsOrigins.find((o) => /frontend-new-theme|new-theme/i.test(o));
   if (newThemeCors) return strip(newThemeCors);
 
-  const akmalCors = corsOrigins.find((o) => /frontend-akmal-dev|akmal-dev/i.test(o));
+  const akmalCors = corsOrigins.find((o) => /loyaltyplus\.taar\.uk|frontend-akmal-dev|akmal-dev/i.test(o));
   if (akmalCors) return strip(akmalCors);
 
   const nonProdCors = corsOrigins.find(
-    (o) => !/loyaltyplus\.myomniconnect\.net/i.test(o),
+    (o) => !/loyaltyplus\.(taar\.uk|myomniconnect\.net)/i.test(o),
   );
   if (nonProdCors) return strip(nonProdCors);
 

@@ -22,9 +22,9 @@ if [ -z "$WEB_BASE_URL" ] && [ -z "$FRONTEND_URL" ]; then
       export WEB_BASE_URL="https://frontend-new-theme.up.railway.app"
       echo ">>> WEB_BASE_URL defaulted for new-theme: $WEB_BASE_URL"
       ;;
-    *akmal*|*AKMAL*)
-      export WEB_BASE_URL="https://frontend-akmal-dev.up.railway.app"
-      echo ">>> WEB_BASE_URL defaulted for AKMAL-DEV: $WEB_BASE_URL"
+    *akmal*|*AKMAL*|*loyaltyplus-api*|*taar.uk*)
+      export WEB_BASE_URL="https://loyaltyplus.taar.uk"
+      echo ">>> WEB_BASE_URL defaulted for Loyalty Plus: $WEB_BASE_URL"
       ;;
   esac
 fi
