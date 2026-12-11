@@ -365,10 +365,43 @@ export class ConfigurationService {
     },
     sendWhatsApp: () => Promise<Record<string, unknown>>,
   ): Promise<Record<string, unknown>> {
-    try {
-      const result = await sendWhatsApp();
-      return { ...result, channels: ['whatsapp'] };
-    } catch (waErr) {
+    // WAHA can take 10s+ to accept a message. Answer the plugin within ~3s; if WhatsApp is still
+    // in flight we keep going in the background (and still fall back to email if it fails).
+    const FAST_RESPONSE_MS = 3000;
+    const waPromise = sendWhatsApp();
+    type Settled = { ok: true; value: Record<string, unknown> } | { ok: false; err: unknown } | { pending: true };
+    const settled: Settled = await Promise.race<Settled>([
+      waPromise.then(
+        (value): Settled => ({ ok: true, value }),
+        (err): Settled => ({ ok: false, err }),
+      ),
+      new Promise<Settled>((resolve) => setTimeout(() => resolve({ pending: true }), FAST_RESPONSE_MS)),
+    ]);
+
+    if ('pending' in settled) {
+      waPromise.catch((err) =>
+        this.emailFallbackForOtp(opts, err).catch((e) =>
+          this.logger.error({ err: e, kind: opts.kind }, 'OTP background delivery failed on all channels'),
+        ),
+      );
+      return { success: true, type: opts.kind, channels: ['whatsapp'], pending: true };
+    }
+    if (settled.ok) return { ...settled.value, channels: ['whatsapp'] };
+    return this.emailFallbackForOtp(opts, settled.err);
+  }
+
+  private async emailFallbackForOtp(
+    opts: {
+      kind: 'otp' | 'redemption_otp';
+      to: string;
+      code: string;
+      customerName?: string;
+      email?: string;
+      points?: string;
+    },
+    waErr: unknown,
+  ): Promise<Record<string, unknown>> {
+    {
       const waMessage = waErr instanceof Error ? waErr.message : String(waErr);
       this.logger.warn({ kind: opts.kind, to: opts.to, error: waMessage }, 'OTP WhatsApp failed — trying email fallback');
 

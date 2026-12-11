@@ -240,7 +240,18 @@ export class WebhooksService {
 
     this.logger.log({ customerId: customer.id }, 'Customer created via webhook');
 
-    // Send registration WhatsApp message (WAHA sync / WATI queue)
+    // Registration email (queued, fast) — start first; never block the webhook response
+    void this.configuration
+      .dispatchCustomerEmail({
+        customerId: customer.id,
+        email: customer.email,
+        customerName: customer.name,
+        kind: 'registration',
+      })
+      .catch((err) => this.logger.error({ err, customerId: customer.id }, 'Failed to queue registration email'));
+
+    // Registration WhatsApp (WAHA can take 10s+) — background so the webhook returns immediately
+    void (async () => {
     try {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
       if (waConfig?.apiUrl && (waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
@@ -262,14 +273,7 @@ export class WebhooksService {
     } catch (err) {
       this.logger.error({ err, customerId: customer.id }, 'Failed to send registration WhatsApp');
     }
-
-    // Registration email (if customer has an email + SMTP configured)
-    await this.configuration.dispatchCustomerEmail({
-      customerId: customer.id,
-      email: customer.email,
-      customerName: customer.name,
-      kind: 'registration',
-    });
+    })();
 
     return this.buildCustomerResponse('created', customer.id);
   }
