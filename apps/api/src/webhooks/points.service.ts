@@ -354,6 +354,14 @@ export class PointsService {
       } catch (err) {
         this.logger.error({ err, customerId: result.customer.id }, 'Failed to send registration WhatsApp');
       }
+
+      // Registration email (if customer has an email + SMTP configured)
+      await this.configuration.dispatchCustomerEmail({
+        customerId: result.customer.id,
+        email: result.customer.email,
+        customerName: result.customer.name,
+        kind: 'registration',
+      });
     }
 
     // Post-transaction WhatsApp (includes points earned) — WAHA sync like OTP so Retail Pro
@@ -400,6 +408,27 @@ export class PointsService {
       }
     } catch (err) {
       this.logger.error({ err, customerId: result.customer.id }, 'Failed to send transaction WhatsApp');
+    }
+
+    // Post-transaction email (same data as WhatsApp; independent of WhatsApp config)
+    {
+      const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
+      const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
+      await this.configuration.dispatchCustomerEmail({
+        customerId: result.customer.id,
+        email: result.customer.email,
+        customerName: result.customer.name,
+        kind: 'transaction',
+        vars: {
+          sms_invoice: String(result.transaction.grossAmount ?? result.transaction.saleAmount ?? 0),
+          sms_no: result.transaction.receiptNo || result.transaction.retailproTransactionId || 'N/A',
+          points_earned: String(result.pointsEarned ?? 0),
+          points_redeemed: String(result.redeemPoints ?? 0),
+          total_points: String(result.newTotalPoints ?? 0),
+          tier: result.newTier.name,
+          survey_url: surveyUrl,
+        },
+      });
     }
 
     if (tierUpgraded) {

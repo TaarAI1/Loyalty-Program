@@ -263,6 +263,14 @@ export class WebhooksService {
       this.logger.error({ err, customerId: customer.id }, 'Failed to send registration WhatsApp');
     }
 
+    // Registration email (if customer has an email + SMTP configured)
+    await this.configuration.dispatchCustomerEmail({
+      customerId: customer.id,
+      email: customer.email,
+      customerName: customer.name,
+      kind: 'registration',
+    });
+
     return this.buildCustomerResponse('created', customer.id);
   }
 

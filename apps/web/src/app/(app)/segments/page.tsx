@@ -64,7 +64,21 @@ interface Filters {
   enrolledBefore: string;
   status: string;
   neverRedeemed: boolean;
+  txFrom: string;
+  txTo: string;
+  minDiscountValue: string;
+  maxDiscountValue: string;
+  minDiscountPct: string;
+  maxDiscountPct: string;
+  discountRank: string;
+  discountTopN: string;
 }
+
+const DISCOUNT_RANK_OPTIONS = [
+  { value: '', label: 'Any discount usage' },
+  { value: 'max', label: 'Highest discount users' },
+  { value: 'min', label: 'Lowest discount users (excl. zero)' },
+];
 
 const defaultFilters: Filters = {
   minSpend: '',
@@ -81,6 +95,14 @@ const defaultFilters: Filters = {
   enrolledBefore: '',
   status: '',
   neverRedeemed: false,
+  txFrom: '',
+  txTo: '',
+  minDiscountValue: '',
+  maxDiscountValue: '',
+  minDiscountPct: '',
+  maxDiscountPct: '',
+  discountRank: '',
+  discountTopN: '10',
 };
 
 function buildParams(filters: Filters, page: number, pageSize: number) {
@@ -100,6 +122,14 @@ function buildParams(filters: Filters, page: number, pageSize: number) {
       enrolledBefore: filters.enrolledBefore || undefined,
       status: filters.status || undefined,
       neverRedeemed: filters.neverRedeemed ? 'true' : undefined,
+      txFrom: filters.txFrom || undefined,
+      txTo: filters.txTo || undefined,
+      minDiscountValue: filters.minDiscountValue || undefined,
+      maxDiscountValue: filters.maxDiscountValue || undefined,
+      minDiscountPct: filters.minDiscountPct || undefined,
+      maxDiscountPct: filters.maxDiscountPct || undefined,
+      discountRank: filters.discountRank || undefined,
+      discountTopN: filters.discountRank ? filters.discountTopN || undefined : undefined,
       page,
       pageSize,
     }).filter(([, v]) => v !== undefined),
@@ -126,6 +156,8 @@ interface SegmentCustomer {
   avgTransactionValue: number;
   totalPointsRedeemed: number;
   tenureDays: number;
+  discountTotal: number;
+  discountPct: number;
 }
 
 export default function SegmentsPage() {
@@ -184,6 +216,8 @@ export default function SegmentsPage() {
         'Last Purchase': c.lastVisitDate ? formatDate(c.lastVisitDate) : '',
         'Lifetime Spend': Number(c.lifetimeSale),
         'Avg. Txn Value': Math.round(c.avgTransactionValue),
+        'Discount Used': Number(c.discountTotal ?? 0),
+        'Discount %': Number(c.discountPct ?? 0),
         'Total Visits': c.transactionCount,
         'Tenure (days)': c.tenureDays,
         'Home Store': c.store ?? '',
@@ -356,6 +390,83 @@ export default function SegmentsPage() {
                 />
               </div>
 
+              {/* Date range + Discount */}
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest pt-1">Date range (sales)</p>
+              <div className="space-y-1">
+                <Label>From</Label>
+                <Input
+                  type="date"
+                  value={filters.txFrom}
+                  onChange={(e) => setFilters((f) => ({ ...f, txFrom: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>To</Label>
+                <Input
+                  type="date"
+                  value={filters.txTo}
+                  onChange={(e) => setFilters((f) => ({ ...f, txTo: e.target.value }))}
+                />
+              </div>
+
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest pt-1">Discount</p>
+              <div className="space-y-1">
+                <Label>Discount usage</Label>
+                <Select
+                  options={DISCOUNT_RANK_OPTIONS}
+                  value={filters.discountRank}
+                  onChange={(e) => setFilters((f) => ({ ...f, discountRank: e.target.value }))}
+                />
+              </div>
+              {filters.discountRank && (
+                <div className="space-y-1">
+                  <Label>Top N customers</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="10"
+                    value={filters.discountTopN}
+                    onChange={(e) => setFilters((f) => ({ ...f, discountTopN: e.target.value }))}
+                  />
+                </div>
+              )}
+              <div className="space-y-1">
+                <Label>Min Discount Value (Rs)</Label>
+                <Input
+                  type="number"
+                  placeholder="Any"
+                  value={filters.minDiscountValue}
+                  onChange={(e) => setFilters((f) => ({ ...f, minDiscountValue: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Max Discount Value (Rs)</Label>
+                <Input
+                  type="number"
+                  placeholder="Any"
+                  value={filters.maxDiscountValue}
+                  onChange={(e) => setFilters((f) => ({ ...f, maxDiscountValue: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Min Discount %</Label>
+                <Input
+                  type="number"
+                  placeholder="Any"
+                  value={filters.minDiscountPct}
+                  onChange={(e) => setFilters((f) => ({ ...f, minDiscountPct: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Max Discount %</Label>
+                <Input
+                  type="number"
+                  placeholder="Any"
+                  value={filters.maxDiscountPct}
+                  onChange={(e) => setFilters((f) => ({ ...f, maxDiscountPct: e.target.value }))}
+                />
+              </div>
+
               {/* Redemption */}
               <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest pt-1">Redemption</p>
               <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -457,6 +568,8 @@ export default function SegmentsPage() {
                       <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Pts Redeemed</th>
                       <th className="px-4 py-3 text-left font-semibold text-muted-foreground whitespace-nowrap">Last Purchase</th>
                       <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Lifetime Spend</th>
+                      <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Discount</th>
+                      <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Disc %</th>
                       <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Avg. Txn</th>
                       <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Visits</th>
                       <th className="px-4 py-3 text-right font-semibold text-muted-foreground whitespace-nowrap">Tenure</th>
@@ -514,6 +627,12 @@ export default function SegmentsPage() {
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           {formatCurrency(Number(c.lifetimeSale))}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {formatCurrency(Number(c.discountTotal ?? 0))}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground">
+                          {Number(c.discountPct ?? 0).toFixed(1)}%
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground">
                           {formatCurrency(Math.round(c.avgTransactionValue))}

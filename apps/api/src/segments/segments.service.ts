@@ -18,8 +18,39 @@ export interface SegmentFilters {
   isActive?: boolean;
   status?: string;
   neverRedeemed?: boolean;
+  /** Date range (YYYY-MM-DD or ISO) for transactions: customers must have a sale in range; discount metrics use this range */
+  txFrom?: string;
+  txTo?: string;
+  /** Total discount value (sum of sales discount in range) */
+  minDiscountValue?: number;
+  maxDiscountValue?: number;
+  /** Discount % = discount / (sale + discount) × 100 */
+  minDiscountPct?: number;
+  maxDiscountPct?: number;
+  /** max = heaviest discount users, min = lightest (zero-discount customers excluded) */
+  discountRank?: 'max' | 'min';
+  discountTopN?: number;
   page?: number;
   pageSize?: number;
+}
+
+const BIZ_TZ_OFFSET = '+05:00'; // Asia/Karachi
+
+function parseRangeStart(v?: string): Date | undefined {
+  if (!v) return undefined;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00.000${BIZ_TZ_OFFSET}`) : new Date(v);
+  return isNaN(d.getTime()) ? undefined : d;
+}
+
+function parseRangeEnd(v?: string): Date | undefined {
+  if (!v) return undefined;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T23:59:59.999${BIZ_TZ_OFFSET}`) : new Date(v);
+  return isNaN(d.getTime()) ? undefined : d;
+}
+
+function discountPct(discount: number, sale: number): number {
+  const base = sale + discount;
+  return base > 0 ? (discount / base) * 100 : 0;
 }
 
 function inclusiveCalendarDays(from: Date, to: Date, timeZone = 'Asia/Karachi'): number {
@@ -56,9 +87,33 @@ export class SegmentsService {
       isActive,
       status,
       neverRedeemed,
+      txFrom, txTo,
+      minDiscountValue, maxDiscountValue,
+      minDiscountPct, maxDiscountPct,
+      discountRank,
+      discountTopN = 10,
       page = 1,
       pageSize = 50,
     } = filters;
+
+    const txStart = parseRangeStart(txFrom);
+    const txEnd = parseRangeEnd(txTo);
+    const hasTxRange = !!(txStart || txEnd);
+    const txDateWhere = hasTxRange
+      ? { transactionDate: { ...(txStart && { gte: txStart }), ...(txEnd && { lte: txEnd }) } }
+      : {};
+    // Discount metrics only count completed sales (returns excluded)
+    const discountTxWhere: Prisma.TransactionWhereInput = {
+      status: 'completed',
+      transactionType: 'sale',
+      ...txDateWhere,
+    };
+    const hasDiscountFilter =
+      minDiscountValue !== undefined ||
+      maxDiscountValue !== undefined ||
+      minDiscountPct !== undefined ||
+      maxDiscountPct !== undefined ||
+      !!discountRank;
 
     const now = new Date();
     const recencyWhere: Prisma.CustomerWhereInput = {};
@@ -104,15 +159,66 @@ export class SegmentsService {
       ...(neverRedeemed && {
         transactions: { none: { pointsRedeemed: { gt: 0 } } },
       }),
+      // Date range → customer must have at least one completed sale in range
+      ...(hasTxRange && {
+        AND: [{ transactions: { some: discountTxWhere } }],
+      }),
     };
 
     const skip = (page - 1) * pageSize;
 
-    const [customers, total] = await Promise.all([
+    // ── Discount filters / ranking (aggregate per customer, then page) ───────
+    let discountOrderedIds: string[] | null = null;
+    let discountMetrics = new Map<string, { value: number; pct: number }>();
+
+    const loadDiscountMetrics = async (ids: string[]) => {
+      const out = new Map<string, { value: number; pct: number }>();
+      if (!ids.length) return out;
+      const rows = await this.prisma.transaction.groupBy({
+        by: ['customerId'],
+        where: { customerId: { in: ids }, ...discountTxWhere },
+        _sum: { totalDiscount: true, saleAmount: true },
+      });
+      for (const r of rows) {
+        const value = Number(r._sum.totalDiscount ?? 0);
+        const sale = Number(r._sum.saleAmount ?? 0);
+        out.set(r.customerId, { value, pct: discountPct(value, sale) });
+      }
+      return out;
+    };
+
+    if (hasDiscountFilter) {
+      const candidates = await this.prisma.customer.findMany({ where, select: { id: true } });
+      const metrics = await loadDiscountMetrics(candidates.map((c) => c.id));
+      discountMetrics = metrics;
+
+      let rows = [...metrics.entries()].map(([id, m]) => ({ id, ...m }));
+      rows = rows.filter((r) => {
+        // Discount segments never include customers who used no discount (min excludes zero)
+        if (r.value <= 0) return false;
+        if (minDiscountValue !== undefined && r.value < minDiscountValue) return false;
+        if (maxDiscountValue !== undefined && r.value > maxDiscountValue) return false;
+        if (minDiscountPct !== undefined && r.pct < minDiscountPct) return false;
+        if (maxDiscountPct !== undefined && r.pct > maxDiscountPct) return false;
+        return true;
+      });
+
+      if (discountRank === 'min') rows.sort((a, b) => a.value - b.value);
+      else rows.sort((a, b) => b.value - a.value);
+
+      if (discountRank) rows = rows.slice(0, Math.max(1, discountTopN));
+      discountOrderedIds = rows.map((r) => r.id);
+    }
+
+    const pageIds = discountOrderedIds ? discountOrderedIds.slice(skip, skip + pageSize) : null;
+    const customerWhere: Prisma.CustomerWhereInput = discountOrderedIds
+      ? { id: { in: pageIds! } }
+      : where;
+
+    const [customersRaw, totalRaw] = await Promise.all([
       this.prisma.customer.findMany({
-        where,
-        skip,
-        take: pageSize,
+        where: customerWhere,
+        ...(discountOrderedIds ? {} : { skip, take: pageSize }),
         orderBy: { lifetimeSale: 'desc' },
         select: {
           id: true,
@@ -137,8 +243,16 @@ export class SegmentsService {
           },
         },
       }),
-      this.prisma.customer.count({ where }),
+      discountOrderedIds ? Promise.resolve(discountOrderedIds.length) : this.prisma.customer.count({ where }),
     ]);
+    const total = totalRaw;
+
+    // Keep discount ranking order (max → highest first, min → lowest first)
+    let customers = customersRaw;
+    if (pageIds) {
+      const order = new Map(pageIds.map((id, i) => [id, i]));
+      customers = [...customersRaw].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    }
 
     // Filter by visit count after fetching (Prisma doesn't support _count in where directly)
     const filtered =
@@ -164,7 +278,14 @@ export class SegmentsService {
       redemptions.map((r) => [r.customerId, r._sum.pointsRedeemed ?? 0]),
     );
 
+    // Discount metrics for displayed rows (same date range; sales only)
+    if (!hasDiscountFilter) {
+      discountMetrics = await loadDiscountMetrics(customerIds);
+    }
+
     const data = filtered.map((c) => ({
+      discountTotal: discountMetrics.get(c.id)?.value ?? 0,
+      discountPct: Number((discountMetrics.get(c.id)?.pct ?? 0).toFixed(2)),
       id: c.id,
       retailproId: c.retailproId,
       name: c.name,
