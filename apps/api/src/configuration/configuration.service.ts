@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionService } from './encryption.service';
 import { QueueService } from '../queue/queue.service';
 import { OracleService } from '../oracle/oracle.service';
+import { renderEmail } from '../notifications/email-templates';
 import {
   formatPhoneNumber,
   isWahaProvider,
@@ -342,7 +343,65 @@ export class ConfigurationService {
     return { success: true, message: `Test message sent to ${phone}` };
   }
 
-  async sendOtp(to: string, code: string, customerName?: string) {
+  /**
+   * Send an OTP: WhatsApp first; if WhatsApp is unavailable / fails, fall back to email
+   * (email from the plugin request, or looked up from the customer record by phone).
+   */
+  async sendOtp(to: string, code: string, customerName?: string, email?: string) {
+    return this.sendOtpWithEmailFallback(
+      { kind: 'otp', to, code, customerName, email },
+      () => this.sendOtpWhatsApp(to, code, customerName),
+    );
+  }
+
+  private async sendOtpWithEmailFallback(
+    opts: {
+      kind: 'otp' | 'redemption_otp';
+      to: string;
+      code: string;
+      customerName?: string;
+      email?: string;
+      points?: string;
+    },
+    sendWhatsApp: () => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const result = await sendWhatsApp();
+      return { ...result, channels: ['whatsapp'] };
+    } catch (waErr) {
+      const waMessage = waErr instanceof Error ? waErr.message : String(waErr);
+      this.logger.warn({ kind: opts.kind, to: opts.to, error: waMessage }, 'OTP WhatsApp failed — trying email fallback');
+
+      let email = opts.email?.trim() || null;
+      let name = opts.customerName;
+      if (!email || !name || name === 'Dummy') {
+        const found = await this.findCustomerEmailByPhone(opts.to);
+        email = email || found.email;
+        if (!name || name === 'Dummy') name = found.name || undefined;
+      }
+
+      const mail = await this.sendOtpEmail({
+        email,
+        code: opts.code,
+        customerName: name,
+        kind: opts.kind,
+        points: opts.points,
+      });
+      if (mail.sent && email) {
+        return {
+          success: true,
+          sentTo: email,
+          type: opts.kind,
+          channels: ['email'],
+          whatsappError: waMessage,
+        };
+      }
+      // No email fallback possible → surface the original WhatsApp error
+      throw waErr;
+    }
+  }
+
+  private async sendOtpWhatsApp(to: string, code: string, customerName?: string) {
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
     if (!config) throw new BadRequestException('WhatsApp config not found or inactive.');
     this.assertWhatsAppSendConfig(config, 'sending OTP');
@@ -414,14 +473,39 @@ export class ConfigurationService {
     code: string,
     customerName?: string,
     purpose?: string,
+    email?: string,
+    points?: string,
   ) {
+    const normalizedPurpose = (purpose ?? '').toLowerCase().trim();
+    const isEnrollmentPurpose = ['enrollment', 'registration', 'register', 'new_customer', 'verify', 'verification'].includes(
+      normalizedPurpose,
+    );
+    return this.sendOtpWithEmailFallback(
+      {
+        kind: isEnrollmentPurpose && code?.trim() ? 'otp' : 'redemption_otp',
+        to,
+        code,
+        customerName,
+        email,
+        points,
+      },
+      () => this.sendRedemptionOtpWhatsApp(to, code, customerName, purpose),
+    );
+  }
+
+  private async sendRedemptionOtpWhatsApp(
+    to: string,
+    code: string,
+    customerName?: string,
+    purpose?: string,
+  ): Promise<Record<string, unknown>> {
     const normalizedPurpose = (purpose ?? '').toLowerCase().trim();
     const isEnrollment = ['enrollment', 'registration', 'register', 'new_customer', 'verify', 'verification'].includes(
       normalizedPurpose,
     );
     if (isEnrollment) {
       if (code?.trim()) {
-        return this.sendOtp(to, code, customerName);
+        return this.sendOtpWhatsApp(to, code, customerName);
       }
       const phone = formatPhoneNumber(to);
       return this.dispatchWhatsApp({
@@ -1052,35 +1136,43 @@ export class ConfigurationService {
     return rows.map((r) => ({ ...r, id: r.id.toString() }));
   }
 
-  // ── Customer emails (registration / transaction) — same events as WhatsApp ─
+  // ── Customer emails — same events as WhatsApp (templates: notifications/email-templates.ts) ─
+
+  private isValidEmail(email?: string | null): email is string {
+    return !!email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  }
+
+  private async getActiveEmailConfig() {
+    const config = await this.prisma.emailConfig.findFirst({ where: { id: 1, isActive: true } });
+    if (!config?.smtpHost || !config.smtpUser || !config.smtpPass || !config.fromEmail) return null;
+    return config;
+  }
 
   /**
-   * Queue a branded email when the customer has an email address and SMTP is configured.
-   * Never throws — email must not block WhatsApp or the sale webhook.
+   * Queue a branded email (welcome / transaction / tier upgrade) when the customer has an email
+   * address and SMTP is configured. Never throws — email must not block WhatsApp or the sale webhook.
    */
   async dispatchCustomerEmail(payload: {
     customerId: string;
     email?: string | null;
     customerName: string;
-    kind: 'registration' | 'transaction';
+    kind: 'registration' | 'transaction' | 'tier_upgrade';
     vars?: Record<string, string>;
+    tier?: string;
   }): Promise<{ mode: 'queued' | 'skipped'; reason?: string }> {
-    const to = (payload.email ?? '').trim();
-    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-      return { mode: 'skipped', reason: 'no-valid-email' };
-    }
+    if (!this.isValidEmail(payload.email)) return { mode: 'skipped', reason: 'no-valid-email' };
+    const to = payload.email.trim();
 
     try {
-      const config = await this.prisma.emailConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (!config?.smtpHost || !config.smtpUser || !config.smtpPass || !config.fromEmail) {
-        return { mode: 'skipped', reason: 'smtp-not-configured' };
-      }
+      const config = await this.getActiveEmailConfig();
+      if (!config) return { mode: 'skipped', reason: 'smtp-not-configured' };
 
-      const vars = payload.vars ?? {};
-      const { subject, html } =
-        payload.kind === 'registration'
-          ? this.buildRegistrationEmail(payload.customerName, config.fromName ?? 'Loyalty Plus')
-          : this.buildTransactionEmail(payload.customerName, vars, config.fromName ?? 'Loyalty Plus');
+      const { subject, html } = renderEmail(payload.kind, {
+        customerName: payload.customerName,
+        brand: config.fromName?.trim() || 'Loyalty Plus',
+        vars: payload.vars,
+        tier: payload.tier,
+      });
 
       await this.queue.enqueueEmail({
         to,
@@ -1097,83 +1189,47 @@ export class ConfigurationService {
     }
   }
 
-  private escapeHtml(s: string): string {
-    return String(s ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  /**
+   * OTP / redemption-OTP email — sent directly over SMTP (time-critical, no queue).
+   * Never throws; returns whether the email was actually delivered to SMTP.
+   */
+  async sendOtpEmail(opts: {
+    email?: string | null;
+    code: string;
+    customerName?: string;
+    kind: 'otp' | 'redemption_otp';
+    points?: string;
+  }): Promise<{ sent: boolean; reason?: string }> {
+    if (!this.isValidEmail(opts.email)) return { sent: false, reason: 'no-valid-email' };
+    try {
+      const config = await this.getActiveEmailConfig();
+      if (!config) return { sent: false, reason: 'smtp-not-configured' };
+
+      const { subject, html } = renderEmail(opts.kind, {
+        customerName: opts.customerName || 'Customer',
+        brand: config.fromName?.trim() || 'Loyalty Plus',
+        code: opts.code,
+        minutes: opts.kind === 'redemption_otp' ? 10 : 5,
+        points: opts.points,
+      });
+      await this.sendEmailDirect(opts.email.trim(), subject, html);
+      return { sent: true };
+    } catch (err) {
+      this.logger.error({ err, kind: opts.kind }, 'OTP email failed');
+      return { sent: false, reason: 'error' };
+    }
   }
 
-  private emailShell(brand: string, title: string, subtitle: string, bodyHtml: string): string {
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 0;">
-    <tr><td align="center">
-      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
-        <tr><td style="background:#000820;padding:24px 32px;text-align:center;">
-          <p style="margin:0;font-size:13px;color:#B9EB32;letter-spacing:2px;text-transform:uppercase;">${this.escapeHtml(brand)}</p>
-          <h1 style="margin:8px 0 0;color:#ffffff;font-size:22px;">${this.escapeHtml(title)}</h1>
-          <p style="margin:6px 0 0;color:#88C8FF;font-size:14px;">${this.escapeHtml(subtitle)}</p>
-        </td></tr>
-        <tr><td style="padding:32px;">${bodyHtml}</td></tr>
-        <tr><td style="background:#f9fafb;padding:16px 32px;text-align:center;font-size:12px;color:#6b7280;">
-          This message was sent by ${this.escapeHtml(brand)}.
-        </td></tr>
-      </table>
-    </td></tr>
-  </table>
-</body></html>`;
-  }
-
-  private buildRegistrationEmail(customerName: string, brand: string): { subject: string; html: string } {
-    const name = this.escapeHtml(customerName || 'Customer');
-    const html = this.emailShell(
-      brand,
-      'Welcome to Loyalty Plus',
-      "You're now a member",
-      `<p style="margin:0 0 16px;font-size:15px;color:#111827;">Hi ${name},</p>
-<p style="margin:0;font-size:14px;color:#374151;line-height:1.7;">
-  Welcome to <strong>Loyalty Plus</strong>! We're glad to have you with us. Earn points on every purchase and redeem them for rewards.
-</p>`,
-    );
-    return { subject: 'Welcome to Loyalty Plus', html };
-  }
-
-  private buildTransactionEmail(
-    customerName: string,
-    vars: Record<string, string>,
-    brand: string,
-  ): { subject: string; html: string } {
-    const name = this.escapeHtml(customerName || 'Customer');
-    const row = (label: string, value: string, strong = false) =>
-      `<tr><td style="padding:10px 14px;border:1px solid #e5e7eb;font-weight:600;background:#f9fafb;width:45%;">${label}</td>
-<td style="padding:10px 14px;border:1px solid #e5e7eb;${strong ? 'color:#3F5A10;font-weight:bold;' : ''}">${this.escapeHtml(value)}</td></tr>`;
-
-    const rows = [
-      vars['sms_no'] ? row('Receipt', vars['sms_no']) : '',
-      vars['sms_invoice'] ? row('Amount', vars['sms_invoice']) : '',
-      row('Points earned', vars['points_earned'] ?? '0', true),
-      vars['points_redeemed'] && vars['points_redeemed'] !== '0' ? row('Points redeemed', vars['points_redeemed']) : '',
-      row('Available points', vars['total_points'] ?? vars['remaing_balance'] ?? '0'),
-      vars['tier'] ? row('Tier', vars['tier']) : '',
-    ].join('');
-
-    const survey = vars['survey_url']
-      ? `<p style="margin:24px 0 0;text-align:center;">
-  <a href="${this.escapeHtml(vars['survey_url'])}" style="display:inline-block;background:#B9EB32;color:#000820;font-weight:bold;text-decoration:none;padding:12px 24px;border-radius:8px;">Share your feedback</a>
-</p>`
-      : '';
-
-    const html = this.emailShell(
-      brand,
-      'Thank you for your purchase',
-      'Your points have been updated',
-      `<p style="margin:0 0 16px;font-size:15px;color:#111827;">Hi ${name},</p>
-<table width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;">${rows}</table>
-${survey}`,
-    );
-    return { subject: `You earned ${vars['points_earned'] ?? '0'} points — Loyalty Plus`, html };
+  /** Look up a customer's email by phone number (for redemption OTP when the plugin omits email). */
+  private async findCustomerEmailByPhone(to: string): Promise<{ email: string | null; name: string | null }> {
+    const digits = to.replace(/[^0-9]/g, '');
+    if (digits.length < 7) return { email: null, name: null };
+    const tail = digits.slice(-10);
+    const customer = await this.prisma.customer.findFirst({
+      where: { mobileNumber: { endsWith: tail } },
+      select: { email: true, name: true },
+    });
+    return { email: customer?.email ?? null, name: customer?.name ?? null };
   }
 
   // ── Direct SMTP Send (bypasses Bull queue) ────────────────────────────────

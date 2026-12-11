@@ -831,6 +831,15 @@ export class PointsService {
     customer: Customer,
     newTierName: string,
   ) {
+    // Email (independent of WhatsApp config)
+    await this.configuration.dispatchCustomerEmail({
+      customerId: customer.id,
+      email: customer.email,
+      customerName: customer.name,
+      kind: 'tier_upgrade',
+      tier: newTierName,
+    });
+
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
     if (!config?.apiUrl || (!config.templateTierUpgrade && !isWahaProvider(config.apiProvider))) return;
 

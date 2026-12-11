@@ -72,14 +72,15 @@ export class ConfigurationController {
   }
 
   @Post('whatsapp/send-otp')
-  sendOtp(@Body() body: { to: string; code: string; customer_name?: string; purpose?: string }) {
+  sendOtp(@Body() body: { to: string; code: string; customer_name?: string; purpose?: string; email?: string }) {
     // purpose=registration|enrollment → still regular OTP (welcome is via customer/transaction webhook)
-    return this.configurationService.sendOtp(body.to, body.code, body.customer_name);
+    // WhatsApp first; falls back to email (body.email or the customer's stored email) when WhatsApp fails.
+    return this.configurationService.sendOtp(body.to, body.code, body.customer_name, body.email);
   }
 
   @Post('whatsapp/send-redemption-otp')
   sendRedemptionOtp(
-    @Body() body: { to: string; code: string; customer_name?: string; purpose?: string },
+    @Body() body: { to: string; code: string; customer_name?: string; purpose?: string; email?: string; points?: string },
   ) {
     // purpose=registration|enrollment|verify → regular OTP / welcome (not "redemption OTP")
     return this.configurationService.sendRedemptionOtp(
@@ -87,6 +88,8 @@ export class ConfigurationController {
       body.code,
       body.customer_name,
       body.purpose,
+      body.email,
+      body.points,
     );
   }
 
