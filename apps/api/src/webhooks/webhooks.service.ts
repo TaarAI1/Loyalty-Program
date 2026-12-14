@@ -188,7 +188,7 @@ export class WebhooksService {
     });
 
     if (existing) {
-      await this.prisma.customer.update({
+      const updated = await this.prisma.customer.update({
         where: { id: existing.id },
         data: {
           name: dto.name,
@@ -210,6 +210,8 @@ export class WebhooksService {
         },
       });
       this.logger.log({ customerId: existing.id }, 'Customer updated via webhook');
+      // Existing record that never got a welcome (e.g. created via import/sync) → send once
+      await this.configuration.sendWelcomeOnce(updated);
       return this.buildCustomerResponse('updated', existing.id);
     }
 
@@ -240,36 +242,8 @@ export class WebhooksService {
 
     this.logger.log({ customerId: customer.id }, 'Customer created via webhook');
 
-    // Send registration WhatsApp message (WAHA sync / WATI queue)
-    try {
-      const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-      if (waConfig?.apiUrl && (waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
-        const phone = formatPhoneNumber(customer.mobileNumber, customer.countryCode);
-        const dispatch = await this.configuration.dispatchWhatsApp({
-          to: phone,
-          templateName: waConfig.templatePointsEarned || 'registration',
-          configuredTemplate: waConfig.templatePointsEarned,
-          customerName: customer.name,
-          vars: {
-            order_no_1:        waConfig.regVarOrderNo1    ?? '',
-            dispatched_order1: waConfig.regVarDispatched1 ?? '',
-          },
-          customerId: customer.id,
-          notificationType: 'registration',
-        });
-        this.logger.log({ customerId: customer.id, phone, mode: dispatch.mode }, 'Registration WhatsApp dispatched');
-      }
-    } catch (err) {
-      this.logger.error({ err, customerId: customer.id }, 'Failed to send registration WhatsApp');
-    }
-
-    // Registration email (if customer has an email + SMTP configured)
-    await this.configuration.dispatchCustomerEmail({
-      customerId: customer.id,
-      email: customer.email,
-      customerName: customer.name,
-      kind: 'registration',
-    });
+    // Welcome WhatsApp + email — once per customer (email = queued job, WhatsApp = background)
+    await this.configuration.sendWelcomeOnce(customer);
 
     return this.buildCustomerResponse('created', customer.id);
   }

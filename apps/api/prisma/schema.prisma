@@ -56,6 +56,7 @@ model Customer {
   alternatePhone   String?   @map("alternate_phone") @db.VarChar(20)
   isActive         Boolean   @default(true) @map("is_active")
   status          String    @default("active") @map("status") @db.VarChar(20)
+  welcomeSentAt   DateTime? @map("welcome_sent_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 

@@ -327,43 +327,16 @@ export class PointsService {
 
     const tierUpgraded = result.newTier.name !== result.previousTierName;
 
-    // Registration WhatsApp for brand-new customers (WAHA sync / WATI queue)
-    if (result.isNewCustomer) {
-      try {
-        const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
-        if (waConfig?.apiUrl && (waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
-          const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
-          const dispatch = await this.configuration.dispatchWhatsApp({
-            to: phone,
-            templateName: waConfig.templatePointsEarned || 'registration',
-            // Welcome body only — OTP/redemption text in this field is ignored by buildWahaText
-            configuredTemplate: waConfig.templatePointsEarned,
-            customerName: result.customer.name,
-            vars: {
-              order_no_1:        waConfig.regVarOrderNo1    ?? '',
-              dispatched_order1: waConfig.regVarDispatched1 ?? '',
-            },
-            customerId: result.customer.id,
-            notificationType: 'registration',
-          });
-          this.logger.log(
-            { customerId: result.customer.id, phone, mode: dispatch.mode },
-            'Registration WhatsApp dispatched',
-          );
-        }
-      } catch (err) {
-        this.logger.error({ err, customerId: result.customer.id }, 'Failed to send registration WhatsApp');
-      }
+    // Welcome (WhatsApp + email) once per customer — email is a queued job, WhatsApp is background.
+    await this.configuration.sendWelcomeOnce(result.customer);
 
-      // Registration email (if customer has an email + SMTP configured)
-      await this.configuration.dispatchCustomerEmail({
-        customerId: result.customer.id,
-        email: result.customer.email,
-        customerName: result.customer.name,
-        kind: 'registration',
-      });
-    }
+    // Transaction / tier emails: queued backend jobs (fast) — never block the Retail Pro response.
+    void this.notifyCustomerEmails(result, tierUpgraded).catch((err) =>
+      this.logger.error({ err, customerId: result.customer.id }, 'Customer email notifications failed'),
+    );
 
+    // WhatsApp (WAHA can take 10s+) runs separately in the background.
+    void (async () => {
     // Post-transaction WhatsApp (includes points earned) — WAHA sync like OTP so Retail Pro
     // does not depend on the worker/Redis queue for delivery.
     try {
@@ -410,27 +383,6 @@ export class PointsService {
       this.logger.error({ err, customerId: result.customer.id }, 'Failed to send transaction WhatsApp');
     }
 
-    // Post-transaction email (same data as WhatsApp; independent of WhatsApp config)
-    {
-      const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
-      const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
-      await this.configuration.dispatchCustomerEmail({
-        customerId: result.customer.id,
-        email: result.customer.email,
-        customerName: result.customer.name,
-        kind: 'transaction',
-        vars: {
-          sms_invoice: String(result.transaction.grossAmount ?? result.transaction.saleAmount ?? 0),
-          sms_no: result.transaction.receiptNo || result.transaction.retailproTransactionId || 'N/A',
-          points_earned: String(result.pointsEarned ?? 0),
-          points_redeemed: String(result.redeemPoints ?? 0),
-          total_points: String(result.newTotalPoints ?? 0),
-          tier: result.newTier.name,
-          survey_url: surveyUrl,
-        },
-      });
-    }
-
     if (tierUpgraded) {
       try {
         await this.enqueueTierUpgradeNotification(result.customer, result.newTier.name);
@@ -438,6 +390,9 @@ export class PointsService {
         this.logger.error({ err, customerId: result.customer.id }, 'Failed to send tier-upgrade WhatsApp');
       }
     }
+    })().catch((err) =>
+      this.logger.error({ err, customerId: result.customer.id }, 'Background WhatsApp notifications failed'),
+    );
 
     return {
       success: true,
@@ -827,19 +782,52 @@ export class PointsService {
     return tier;
   }
 
+  /** Transaction / tier-upgrade emails (queued jobs; independent of WhatsApp). */
+  private async notifyCustomerEmails(
+    result: {
+      customer: Customer;
+      transaction: { retailproTransactionId?: string | null; receiptNo?: string | null; grossAmount?: unknown; saleAmount?: unknown };
+      pointsEarned: number | null;
+      redeemPoints: number | null;
+      newTotalPoints: number | null;
+      newTier: { name: string };
+    },
+    tierUpgraded: boolean,
+  ) {
+    const c = result.customer;
+    const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
+    const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(c.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
+    await this.configuration.dispatchCustomerEmail({
+      customerId: c.id,
+      email: c.email,
+      customerName: c.name,
+      kind: 'transaction',
+      vars: {
+        sms_invoice: String(result.transaction.grossAmount ?? result.transaction.saleAmount ?? 0),
+        sms_no: result.transaction.receiptNo || result.transaction.retailproTransactionId || 'N/A',
+        points_earned: String(result.pointsEarned ?? 0),
+        points_redeemed: String(result.redeemPoints ?? 0),
+        total_points: String(result.newTotalPoints ?? 0),
+        tier: result.newTier.name,
+        survey_url: surveyUrl,
+      },
+    });
+
+    if (tierUpgraded) {
+      await this.configuration.dispatchCustomerEmail({
+        customerId: c.id,
+        email: c.email,
+        customerName: c.name,
+        kind: 'tier_upgrade',
+        tier: result.newTier.name,
+      });
+    }
+  }
+
   private async enqueueTierUpgradeNotification(
     customer: Customer,
     newTierName: string,
   ) {
-    // Email (independent of WhatsApp config)
-    await this.configuration.dispatchCustomerEmail({
-      customerId: customer.id,
-      email: customer.email,
-      customerName: customer.name,
-      kind: 'tier_upgrade',
-      tier: newTierName,
-    });
-
     const config = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
     if (!config?.apiUrl || (!config.templateTierUpgrade && !isWahaProvider(config.apiProvider))) return;
 

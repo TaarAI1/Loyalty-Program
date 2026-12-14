@@ -365,10 +365,42 @@ export class ConfigurationService {
     },
     sendWhatsApp: () => Promise<Record<string, unknown>>,
   ): Promise<Record<string, unknown>> {
-    try {
-      const result = await sendWhatsApp();
-      return { ...result, channels: ['whatsapp'] };
-    } catch (waErr) {
+    // WAHA can take 10s+ to accept a message. Answer the plugin within ~3s; if WhatsApp is still
+    // in flight it keeps going in the background and still falls back to email if it fails.
+    const FAST_RESPONSE_MS = 3000;
+    const waPromise = sendWhatsApp();
+    type Settled = { ok: true; value: Record<string, unknown> } | { ok: false; err: unknown } | { pending: true };
+    const settled = await Promise.race<Settled>([
+      waPromise.then(
+        (value): Settled => ({ ok: true, value }),
+        (err): Settled => ({ ok: false, err }),
+      ),
+      new Promise<Settled>((resolve) => setTimeout(() => resolve({ pending: true }), FAST_RESPONSE_MS)),
+    ]);
+    if ('pending' in settled) {
+      waPromise.catch((err) =>
+        this.emailFallbackForOtp(opts, err).catch((e) =>
+          this.logger.error({ err: e, kind: opts.kind }, 'OTP background delivery failed on all channels'),
+        ),
+      );
+      return { success: true, type: opts.kind, channels: ['whatsapp'], pending: true };
+    }
+    if (settled.ok) return { ...settled.value, channels: ['whatsapp'] };
+    return this.emailFallbackForOtp(opts, settled.err);
+  }
+
+  private async emailFallbackForOtp(
+    opts: {
+      kind: 'otp' | 'redemption_otp';
+      to: string;
+      code: string;
+      customerName?: string;
+      email?: string;
+      points?: string;
+    },
+    waErr: unknown,
+  ): Promise<Record<string, unknown>> {
+    {
       const waMessage = waErr instanceof Error ? waErr.message : String(waErr);
       this.logger.warn({ kind: opts.kind, to: opts.to, error: waMessage }, 'OTP WhatsApp failed — trying email fallback');
 
@@ -1160,12 +1192,36 @@ export class ConfigurationService {
     vars?: Record<string, string>;
     tier?: string;
   }): Promise<{ mode: 'queued' | 'skipped'; reason?: string }> {
-    if (!this.isValidEmail(payload.email)) return { mode: 'skipped', reason: 'no-valid-email' };
+    const logSkipped = async (reason: string) => {
+      try {
+        await this.prisma.notificationLog.create({
+          data: {
+            customerId: payload.customerId,
+            type: payload.kind,
+            channel: 'email',
+            recipient: payload.email?.trim() || null,
+            content: payload.kind,
+            status: 'skipped',
+            errorMessage: reason,
+          },
+        });
+      } catch (e) {
+        this.logger.warn({ err: e }, 'Failed to write skipped email log');
+      }
+    };
+
+    if (!this.isValidEmail(payload.email)) {
+      await logSkipped('Customer has no valid email');
+      return { mode: 'skipped', reason: 'no-valid-email' };
+    }
     const to = payload.email.trim();
 
     try {
       const config = await this.getActiveEmailConfig();
-      if (!config) return { mode: 'skipped', reason: 'smtp-not-configured' };
+      if (!config) {
+        await logSkipped('SMTP not configured or disabled');
+        return { mode: 'skipped', reason: 'smtp-not-configured' };
+      }
 
       const { subject, html } = renderEmail(payload.kind, {
         customerName: payload.customerName,
@@ -1174,19 +1230,109 @@ export class ConfigurationService {
         tier: payload.tier,
       });
 
-      await this.queue.enqueueEmail({
-        to,
-        subject,
-        html,
-        customerId: payload.customerId,
-        notificationType: payload.kind,
+      // Log as 'queued' immediately; the worker flips it to sent / failed.
+      const log = await this.prisma.notificationLog.create({
+        data: {
+          customerId: payload.customerId,
+          type: payload.kind,
+          channel: 'email',
+          recipient: to,
+          content: subject,
+          status: 'queued',
+        },
       });
+      try {
+        await this.queue.enqueueEmail({
+          to,
+          subject,
+          html,
+          customerId: payload.customerId,
+          notificationType: payload.kind,
+          existingLogId: String(log.id),
+        });
+      } catch (qErr) {
+        await this.prisma.notificationLog.update({
+          where: { id: log.id },
+          data: { status: 'failed', errorMessage: `Queue error: ${qErr instanceof Error ? qErr.message : String(qErr)}` },
+        });
+        throw qErr;
+      }
       this.logger.log({ customerId: payload.customerId, kind: payload.kind }, 'Customer email queued');
       return { mode: 'queued' };
     } catch (err) {
       this.logger.error({ err, customerId: payload.customerId, kind: payload.kind }, 'Customer email dispatch failed');
       return { mode: 'skipped', reason: 'error' };
     }
+  }
+
+  /**
+   * Send the welcome (registration) WhatsApp + email exactly once per customer.
+   * Atomically claims `welcomeSentAt`, so it is safe to call from every webhook path
+   * (new customer, existing customer updated, first transaction). Never throws.
+   * Email is queued (fast); WhatsApp runs in the background so callers aren't blocked.
+   */
+  async sendWelcomeOnce(customer: {
+    id: string;
+    name: string;
+    email?: string | null;
+    mobileNumber: string;
+    countryCode: string;
+  }): Promise<boolean> {
+    try {
+      const claimed = await this.prisma.customer.updateMany({
+        where: { id: customer.id, welcomeSentAt: null },
+        data: { welcomeSentAt: new Date() },
+      });
+      if (claimed.count === 0) return false;
+    } catch (err) {
+      this.logger.error({ err, customerId: customer.id }, 'Failed to claim welcome-sent flag');
+      return false;
+    }
+
+    // Email → queued backend job (logged queued/skipped, worker marks sent/failed)
+    await this.dispatchCustomerEmail({
+      customerId: customer.id,
+      email: customer.email,
+      customerName: customer.name,
+      kind: 'registration',
+    });
+
+    // WhatsApp → separate, non-blocking
+    void (async () => {
+      try {
+        const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
+        if (!waConfig?.apiUrl || !(waConfig.templatePointsEarned || isWahaProvider(waConfig.apiProvider))) {
+          await this.prisma.notificationLog.create({
+            data: {
+              customerId: customer.id,
+              type: 'registration',
+              channel: 'whatsapp',
+              recipient: customer.mobileNumber,
+              content: 'registration',
+              status: 'skipped',
+              errorMessage: 'WhatsApp not configured or disabled',
+            },
+          });
+          return;
+        }
+        await this.dispatchWhatsApp({
+          to: formatPhoneNumber(customer.mobileNumber, customer.countryCode),
+          templateName: waConfig.templatePointsEarned || 'registration',
+          configuredTemplate: waConfig.templatePointsEarned,
+          customerName: customer.name,
+          vars: {
+            order_no_1: waConfig.regVarOrderNo1 ?? '',
+            dispatched_order1: waConfig.regVarDispatched1 ?? '',
+          },
+          customerId: customer.id,
+          notificationType: 'registration',
+        });
+      } catch (err) {
+        this.logger.error({ err, customerId: customer.id }, 'Welcome WhatsApp failed');
+      }
+    })();
+
+    return true;
   }
 
   /**
@@ -1213,10 +1359,22 @@ export class ConfigurationService {
         points: opts.points,
       });
       await this.sendEmailDirect(opts.email.trim(), subject, html);
+      await this.logOtpEmail(opts.kind, opts.email.trim(), subject, 'sent');
       return { sent: true };
     } catch (err) {
       this.logger.error({ err, kind: opts.kind }, 'OTP email failed');
+      await this.logOtpEmail(opts.kind, opts.email.trim(), opts.kind, 'failed', err instanceof Error ? err.message : String(err));
       return { sent: false, reason: 'error' };
+    }
+  }
+
+  private async logOtpEmail(kind: string, to: string, content: string, status: string, error?: string) {
+    try {
+      await this.prisma.notificationLog.create({
+        data: { type: kind, channel: 'email', recipient: to, content, status, errorMessage: error ?? null },
+      });
+    } catch (e) {
+      this.logger.warn({ err: e }, 'Failed to write OTP email log');
     }
   }
 
