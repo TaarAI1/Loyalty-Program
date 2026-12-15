@@ -36,8 +36,10 @@ export class EmailService {
     const startMs = Date.now();
 
     try {
+      const fromEmail = (payload.fromEmail || config.fromEmail || '').trim();
+      const fromName = (payload.fromName || config.fromName || 'LoyaltyPlus').trim();
       await transporter.sendMail({
-        from: `"${config.fromName ?? 'LoyaltyPlus'}" <${config.fromEmail}>`,
+        from: `"${fromName}" <${fromEmail}>`,
         to: payload.to,
         subject: payload.subject,
         html: payload.html,

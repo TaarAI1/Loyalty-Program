@@ -1062,6 +1062,123 @@ export class ConfigurationService {
 
   // ── SMTP Test Email (direct send, no queue) ───────────────────────────────
 
+  /**
+   * External / free-form email API.
+   * Queues by default (worker sends + updates notification_logs). Pass sync:true to send now.
+   */
+  async sendExternalEmail(input: {
+    to: string;
+    subject: string;
+    body?: string;
+    html?: string;
+    from?: string;
+    fromName?: string;
+    customerId?: string;
+    sync?: boolean;
+    type?: string;
+  }) {
+    const to = (input.to || '').trim();
+    const subject = (input.subject || '').trim();
+    if (!to || !this.isValidEmail(to.split(',')[0]?.trim())) {
+      throw new BadRequestException('Valid "to" email is required');
+    }
+    if (!subject) throw new BadRequestException('"subject" is required');
+
+    const htmlRaw = (input.html || '').trim();
+    const bodyRaw = (input.body || '').trim();
+    if (!htmlRaw && !bodyRaw) {
+      throw new BadRequestException('Provide "html" or "body"');
+    }
+
+    const escape = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const html =
+      htmlRaw ||
+      `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;">
+        <p style="white-space:pre-wrap;font-size:14px;color:#374151;line-height:1.7;">${escape(bodyRaw)}</p>
+      </div>`;
+
+    const config = await this.getActiveEmailConfig();
+    if (!config) {
+      throw new BadRequestException('SMTP is not configured or is disabled');
+    }
+
+    const fromEmail = (input.from || config.fromEmail || '').trim();
+    const fromName = (input.fromName || config.fromName || 'LoyaltyPlus').trim();
+    if (fromEmail && !this.isValidEmail(fromEmail)) {
+      throw new BadRequestException('Invalid "from" email');
+    }
+
+    const notificationType = (input.type || 'external').trim() || 'external';
+    const customerId = input.customerId?.trim() || undefined;
+
+    // Always create a notification log so the Notifications page shows the attempt
+    const log = await this.prisma.notificationLog.create({
+      data: {
+        customerId: customerId ?? null,
+        type: notificationType,
+        channel: 'email',
+        recipient: to,
+        content: subject,
+        status: input.sync ? 'sending' : 'queued',
+      },
+    });
+
+    if (input.sync) {
+      try {
+        await this.sendEmailDirect(to, subject, html, { fromEmail, fromName });
+        await this.prisma.notificationLog.update({
+          where: { id: log.id },
+          data: { status: 'sent', sentAt: new Date() },
+        });
+        return {
+          success: true,
+          mode: 'sent',
+          logId: String(log.id),
+          to,
+          from: fromEmail,
+          subject,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await this.prisma.notificationLog.update({
+          where: { id: log.id },
+          data: { status: 'failed', errorMessage: msg, sentAt: new Date() },
+        });
+        throw new BadRequestException(`SMTP send failed: ${msg}`);
+      }
+    }
+
+    try {
+      const jobId = await this.queue.enqueueEmail({
+        to,
+        subject,
+        html,
+        customerId,
+        notificationType,
+        existingLogId: String(log.id),
+        fromEmail,
+        fromName,
+      });
+      return {
+        success: true,
+        mode: 'queued',
+        jobId,
+        logId: String(log.id),
+        to,
+        from: fromEmail,
+        subject,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.prisma.notificationLog.update({
+        where: { id: log.id },
+        data: { status: 'failed', errorMessage: `Queue error: ${msg}`, sentAt: new Date() },
+      });
+      throw new BadRequestException(`Failed to queue email: ${msg}`);
+    }
+  }
+
   async sendTestEmail(recipientOverride?: string) {
     const config = await this.prisma.emailConfig.findFirst({ where: { id: 1 } });
 
@@ -1392,11 +1509,16 @@ export class ConfigurationService {
 
   // ── Direct SMTP Send (bypasses Bull queue) ────────────────────────────────
 
-  private async sendEmailDirect(to: string, subject: string, html: string): Promise<void> {
+  private async sendEmailDirect(
+    to: string,
+    subject: string,
+    html: string,
+    overrides?: { fromEmail?: string; fromName?: string },
+  ): Promise<void> {
     const config = await this.prisma.emailConfig.findFirst({ where: { id: 1 } });
     if (!config?.smtpHost || !config.smtpUser || !config.smtpPass || !config.fromEmail) {
       this.logger.warn({ to }, 'sendEmailDirect: SMTP not fully configured, skipping');
-      return;
+      throw new BadRequestException('SMTP not fully configured');
     }
 
     const transporter = nodemailer.createTransport({
@@ -1407,8 +1529,11 @@ export class ConfigurationService {
       ...(config.smtpSecure === 'tls' ? { requireTLS: true } : {}),
     });
 
+    const fromEmail = (overrides?.fromEmail || config.fromEmail).trim();
+    const fromName = (overrides?.fromName || config.fromName || 'LoyaltyPlus').trim();
+
     await transporter.sendMail({
-      from: `"${(config.fromName ?? 'LoyaltyPlus').trim()}" <${config.fromEmail.trim()}>`,
+      from: `"${fromName}" <${fromEmail}>`,
       to,
       subject,
       html,

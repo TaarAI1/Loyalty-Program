@@ -96,6 +96,9 @@ export interface EmailJobPayload {
     html: string;
     customerId?: string;
     notificationType?: string;
+    existingLogId?: string;
+    fromEmail?: string;
+    fromName?: string;
 }
 export interface WhatsAppTemplateComponent {
     type: 'header' | 'body' | 'button';

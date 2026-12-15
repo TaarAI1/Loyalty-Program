@@ -113,5 +113,8 @@ export interface EmailJobPayload {
   customerId?: string;
   notificationType?: string;
   existingLogId?: string;
+  /** Optional From overrides (must be allowed by SMTP provider) */
+  fromEmail?: string;
+  fromName?: string;
 }
 

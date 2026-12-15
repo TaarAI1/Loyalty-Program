@@ -8,14 +8,31 @@ import {
   Body,
   ParseIntPipe,
   Headers,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ConfigurationService } from './configuration.service';
+import { Public } from '../auth/public.decorator';
 
 @Controller('configuration')
 export class ConfigurationController {
   constructor(
     private readonly configurationService: ConfigurationService,
+    private readonly config: ConfigService,
   ) {}
+
+  /** Accept x-api-key or Authorization: Bearer <API_KEY> for external callers. */
+  private assertApiKey(headers: Record<string, string | string[] | undefined>) {
+    const rawAuth = headers['authorization'];
+    const auth = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+    const rawKey = headers['x-api-key'];
+    const headerKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+    const key = headerKey ?? auth?.replace(/^Bearer\s+/i, '');
+    const validKey = this.config.get<string>('API_KEY');
+    if (!validKey || !key || key !== validKey) {
+      throw new UnauthorizedException('Invalid or missing API key. Pass x-api-key or Authorization: Bearer <API_KEY>.');
+    }
+  }
 
   // ── Tiers ──────────────────────────────────────────────────────────────────
 
@@ -142,6 +159,31 @@ export class ConfigurationController {
   @Post('test-email')
   testEmail(@Body() body: { to?: string }) {
     return this.configurationService.sendTestEmail(body?.to);
+  }
+
+  /**
+   * External send-email API (API key auth — no JWT required).
+   * Body: { to, subject, body|html, from?, fromName?, customerId?, sync? }
+   */
+  @Public()
+  @Post('send-email')
+  sendEmail(
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body()
+    body: {
+      to: string;
+      subject: string;
+      body?: string;
+      html?: string;
+      from?: string;
+      fromName?: string;
+      customerId?: string;
+      sync?: boolean;
+      type?: string;
+    },
+  ) {
+    this.assertApiKey(headers);
+    return this.configurationService.sendExternalEmail(body);
   }
 
   @Post('verify-smtp')
