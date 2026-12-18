@@ -23,9 +23,9 @@ function buildLoyaltyTransactionPayload(doc, session, items) {
     !!doc.ref_sale_sid ||
     (doc.transaction_type && String(doc.transaction_type).toLowerCase() === 'return');
 
-  var gross = Math.abs(Number(doc.transaction_total_amt) || 0);
+  var paidGross = Math.abs(Number(doc.transaction_total_amt) || 0);
   var tax = Math.abs(Number(doc.transaction_total_tax_amt) || 0);
-  var net = Math.abs(gross - tax);
+  var redeemPts = isReturn ? 0 : (parseInt(doc.udf_string4, 10) || 0);
 
   // Prefer item totals when present (partial return = only returned lines)
   var itemsNet = 0;
@@ -37,9 +37,20 @@ function buildLoyaltyTransactionPayload(doc, session, items) {
       itemsGross += Math.abs(Number(it.gross_amount != null ? it.gross_amount : it.total_price) || 0);
     }
   }
+
+  var gross = paidGross;
+  var net = Math.abs(gross - tax);
   if (isReturn && itemsNet > 0) {
     net = itemsNet;
     gross = itemsGross > 0 ? itemsGross : itemsNet + tax;
+  } else {
+    // After full points redeem, POS due can be 0 — recover merchandise total
+    if (gross <= 0 && itemsGross > 0) gross = itemsGross;
+    if (gross <= 0 && itemsNet > 0) gross = itemsNet + tax;
+    if (gross <= 0 && redeemPts > 0) gross = paidGross + redeemPts;
+    if (redeemPts > 0) gross = Math.max(gross, paidGross + redeemPts, itemsGross);
+    net = Math.abs(gross - tax);
+    if (net <= 0 && gross > 0) net = gross;
   }
 
   var payload = {
@@ -53,7 +64,7 @@ function buildLoyaltyTransactionPayload(doc, session, items) {
     tax_amount: tax,
     gross_amount: gross,
     // On returns Loyalty Plus restores redeem from the original sale — send 0
-    redeem_points: isReturn ? 0 : parseInt(doc.udf_string4, 10) || 0,
+    redeem_points: redeemPts,
     transaction_date: doc.created_datetime || new Date().toISOString(),
     store: doc.store_name || (session && session.store_name) || 'RetailPro',
     region: doc.region || (session && session.region) || 'RetailPro',

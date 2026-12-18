@@ -343,29 +343,13 @@ export class PointsService {
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1, isActive: true } });
       if (waConfig?.apiUrl && (waConfig.templateTierUpgrade || isWahaProvider(waConfig.apiProvider))) {
         const phone = formatPhoneNumber(result.customer.mobileNumber, result.customer.countryCode);
-        const webBaseUrl = resolveWebBaseUrl();
-        const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
-        const surveyUrl  = `${webBaseUrl}/survey?retailpro_id=${encodeURIComponent(result.customer.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
+        const vars = this.buildTransactionNotifyVars(result);
         const dispatch = await this.configuration.dispatchWhatsApp({
           to: phone,
           templateName: waConfig.templateTierUpgrade || 'transaction',
           configuredTemplate: waConfig.templateTierUpgrade,
           customerName: result.customer.name,
-          vars: {
-            // Prefer gross (incl. tax) for WhatsApp purchase amount; fall back to sale/net
-            sms_invoice:     String(
-              result.transaction.grossAmount ??
-              result.transaction.saleAmount ??
-              0,
-            ),
-            sms_no:          result.transaction.receiptNo           || result.transaction.retailproTransactionId || 'N/A',
-            points_earned:   String(result.pointsEarned            ?? 0),
-            points_redeemed: String(result.redeemPoints            ?? 0),
-            remaing_balance: String(result.newTotalPoints          ?? 0),
-            total_points:    String(result.newTotalPoints          ?? 0),
-            tier:            result.newTier.name,
-            survey_url:      surveyUrl,
-          },
+          vars,
           customerId: result.customer.id,
           notificationType: 'transaction',
         });
@@ -782,11 +766,86 @@ export class PointsService {
     return tier;
   }
 
+  /** Format money for email / WhatsApp (Prisma Decimal-safe). */
+  private money(value: unknown, fallback = 0): string {
+    const n = Number(value);
+    const v = Number.isFinite(n) ? n : fallback;
+    return v.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  /** Purchase amount for messages — POS total can be 0 after full points redeem. */
+  private resolveDisplayAmount(tx: {
+    grossAmount?: unknown;
+    saleAmount?: unknown;
+    taxAmount?: unknown;
+    totalDiscount?: unknown;
+    pointsRedeemed?: unknown;
+    redemptionAmount?: unknown;
+  }): number {
+    const gross = Number(tx.grossAmount);
+    if (Number.isFinite(gross) && gross > 0) return gross;
+    const sale = Number(tx.saleAmount);
+    if (Number.isFinite(sale) && sale > 0) return sale;
+    const redeem = Number(tx.redemptionAmount ?? tx.pointsRedeemed ?? 0) || 0;
+    const paid = Math.max(0, Number.isFinite(sale) ? sale : 0);
+    if (redeem > 0) return paid + redeem; // 1 point = 1 PKR
+    const discount = Number(tx.totalDiscount) || 0;
+    if (discount > 0 && paid >= 0) return paid + discount;
+    return 0;
+  }
+
+  /** Shared transaction notification vars (email + WhatsApp). */
+  private buildTransactionNotifyVars(result: {
+    customer: Customer;
+    transaction: {
+      retailproTransactionId?: string | null;
+      receiptNo?: string | null;
+      grossAmount?: unknown;
+      saleAmount?: unknown;
+      taxAmount?: unknown;
+      totalDiscount?: unknown;
+      pointsRedeemed?: unknown;
+      redemptionAmount?: unknown;
+    };
+    pointsEarned: number | null;
+    redeemPoints: number | null;
+    newTotalPoints: number | null;
+    newTier: { name: string };
+  }) {
+    const c = result.customer;
+    const tx = result.transaction;
+    const txId = tx.retailproTransactionId ?? tx.receiptNo ?? '';
+    const amount = this.resolveDisplayAmount(tx);
+    const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(c.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
+    return {
+      sms_invoice: this.money(amount),
+      sms_no: tx.receiptNo || tx.retailproTransactionId || 'N/A',
+      tax_amount: this.money(tx.taxAmount ?? 0),
+      discount_amount: this.money(tx.totalDiscount ?? 0),
+      net_amount: this.money(tx.saleAmount ?? amount),
+      points_earned: String(result.pointsEarned ?? 0),
+      points_redeemed: String(result.redeemPoints ?? 0),
+      total_points: String(result.newTotalPoints ?? 0),
+      remaing_balance: String(result.newTotalPoints ?? 0),
+      tier: result.newTier.name,
+      survey_url: surveyUrl,
+    };
+  }
+
   /** Transaction / tier-upgrade emails (queued jobs; independent of WhatsApp). */
   private async notifyCustomerEmails(
     result: {
       customer: Customer;
-      transaction: { retailproTransactionId?: string | null; receiptNo?: string | null; grossAmount?: unknown; saleAmount?: unknown };
+      transaction: {
+        retailproTransactionId?: string | null;
+        receiptNo?: string | null;
+        grossAmount?: unknown;
+        saleAmount?: unknown;
+        taxAmount?: unknown;
+        totalDiscount?: unknown;
+        pointsRedeemed?: unknown;
+        redemptionAmount?: unknown;
+      };
       pointsEarned: number | null;
       redeemPoints: number | null;
       newTotalPoints: number | null;
@@ -795,22 +854,12 @@ export class PointsService {
     tierUpgraded: boolean,
   ) {
     const c = result.customer;
-    const txId = result.transaction.retailproTransactionId ?? result.transaction.receiptNo ?? '';
-    const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(c.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
     await this.configuration.dispatchCustomerEmail({
       customerId: c.id,
       email: c.email,
       customerName: c.name,
       kind: 'transaction',
-      vars: {
-        sms_invoice: String(result.transaction.grossAmount ?? result.transaction.saleAmount ?? 0),
-        sms_no: result.transaction.receiptNo || result.transaction.retailproTransactionId || 'N/A',
-        points_earned: String(result.pointsEarned ?? 0),
-        points_redeemed: String(result.redeemPoints ?? 0),
-        total_points: String(result.newTotalPoints ?? 0),
-        tier: result.newTier.name,
-        survey_url: surveyUrl,
-      },
+      vars: this.buildTransactionNotifyVars(result),
     });
 
     if (tierUpgraded) {

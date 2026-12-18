@@ -861,9 +861,20 @@ ButtonHooksManager.addHandler(
   (Number(doc.return_subtotal) || 0) > 0 ||
   !!doc.ref_sale_sid;
 
-var gross = Math.abs(Number(doc.transaction_total_amt) || 0);
+var paidGross = Math.abs(Number(doc.transaction_total_amt) || 0);
 var tax = Math.abs(Number(doc.transaction_total_tax_amt) || 0);
+var redeemPts = isReturn ? 0 : (parseInt(doc.udf_string4, 10) || 0);
+// After full points redeem, POS due can be 0 — use items sum or paid+redeem (1 pt = 1 PKR).
+var itemsSum = 0;
+if (items && items.length) {
+  for (var ii = 0; ii < items.length; ii++) {
+    itemsSum += Math.abs(Number(items[ii].total_price) || 0);
+  }
+}
+var gross = Math.max(paidGross, itemsSum, paidGross + redeemPts);
+if (gross <= 0 && redeemPts > 0) gross = redeemPts;
 var net = Math.abs(gross - tax);
+if (net <= 0 && gross > 0) net = gross;
 
 var earnPayload = {
   transaction_id: String(doc.sid || ""),
@@ -878,7 +889,7 @@ var earnPayload = {
   sale_amount: net,
   tax_amount: tax,
   gross_amount: gross,
-  redeem_points: isReturn ? 0 : (parseInt(doc.udf_string4, 10) || 0),
+  redeem_points: redeemPts,
   transaction_date: doc.created_datetime || new Date().toISOString(),
   store: doc.store_name || session.store_name || "RetailPro",
   region: doc.region || session.region || "RetailPro",

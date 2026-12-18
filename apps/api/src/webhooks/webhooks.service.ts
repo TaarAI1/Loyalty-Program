@@ -77,8 +77,21 @@ export class WebhooksService {
     const itemsGross  = dto.items ? dto.items.reduce((sum, i) => sum + (i.gross_amount ?? 0), 0) : 0;
     const itemsNet    = dto.items ? dto.items.reduce((sum, i) => sum + (i.net_amount   ?? 0), 0) : 0;
     const itemsTotal  = dto.items ? dto.items.reduce((sum, i) => sum + (i.total_price  ?? 0), 0) : 0;
-    const grossAmount = itemsGross > 0 ? itemsGross : (dto.gross_amount ?? null);
-    const netAmount   = itemsNet   > 0 ? itemsNet   : (dto.net_amount   ?? null);
+    const redeemPts   = dto.redeem_points ?? 0;
+    // POS total can be 0 when the sale is fully paid with loyalty points — recover from items or redeem.
+    let grossAmount: number | null =
+      itemsGross > 0 ? itemsGross : (dto.gross_amount != null ? Number(dto.gross_amount) : null);
+    let netAmount: number | null =
+      itemsNet > 0 ? itemsNet : (dto.net_amount != null ? Number(dto.net_amount) : null);
+    if (!(grossAmount && grossAmount > 0) && itemsTotal > 0) grossAmount = itemsTotal;
+    if (!(grossAmount && grossAmount > 0) && redeemPts > 0) {
+      const paid = Number(dto.gross_amount ?? dto.sale_amount ?? 0) || 0;
+      grossAmount = paid + redeemPts; // 1 point = 1 PKR
+    }
+    if (!(netAmount && netAmount > 0) && grossAmount && grossAmount > 0) {
+      const tax = Number(txTaxAmount ?? 0) || 0;
+      netAmount = Math.max(0, grossAmount - tax);
+    }
 
     if (transactionType === 'return') {
       const returnAmount =
@@ -135,12 +148,18 @@ export class WebhooksService {
       };
     }
 
+    const saleAmountResolved =
+      (Number(dto.sale_amount) > 0 ? Number(dto.sale_amount) : 0) ||
+      (netAmount && netAmount > 0 ? netAmount : 0) ||
+      (grossAmount && grossAmount > 0 ? grossAmount : 0) ||
+      (redeemPts > 0 ? redeemPts : 0);
+
     const result = await this.points.processTransaction({
       retailproTransactionId: transactionId,
       custSid: dto.cust_sid,
       customerMobile,
       customerName: dto.customer_name,
-      saleAmount: dto.sale_amount,
+      saleAmount: saleAmountResolved,
       grossAmount: grossAmount ?? undefined,
       netAmount: netAmount ?? undefined,
       taxAmount: txTaxAmount,

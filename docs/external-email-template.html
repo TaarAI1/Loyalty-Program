@@ -8,14 +8,16 @@
 <body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;">
   <!--
     PLACEHOLDERS — replace before sending:
-      {{customer_name}}   e.g. Akmal Jazz
-      {{receipt_no}}      e.g. INV-10042
-      {{amount}}          e.g. 12500.00
-      {{points_earned}}   e.g. 125
-      {{points_redeemed}} e.g. 0   (leave blank or omit row if 0)
-      {{total_points}}    e.g. 1540
-      {{tier}}            e.g. Gold
-      {{feedback_url}}    e.g. https://loyaltyplus.taar.uk/survey?retailpro_id=CUST123&transaction_id=TX999
+      {{customer_name}}     e.g. Akmal Jazz
+      {{receipt_no}}        e.g. INV-10042
+      {{amount}}            e.g. 12500.00   (purchase total — not amount due after points)
+      {{tax}}               e.g. 0.00
+      {{discount}}          e.g. 500.00
+      {{points_earned}}     e.g. 125
+      {{points_redeemed}}   e.g. 0
+      {{total_points}}      e.g. 1540
+      {{tier}}              e.g. Gold
+      {{feedback_url}}      e.g. https://loyaltyplus.taar.uk/survey?retailpro_id=CUST123&transaction_id=TX999
 
     Feedback URL format:
       https://loyaltyplus.taar.uk/survey?retailpro_id=<RETAILPRO_CUSTOMER_ID>&transaction_id=<TRANSACTION_OR_RECEIPT_ID>
@@ -46,7 +48,15 @@
             </tr>
             <tr>
               <td style="padding:10px 14px;border:1px solid #e5e7eb;background:#f9fafb;font-weight:600;font-size:13px;color:#374151;">Amount</td>
-              <td style="padding:10px 14px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{amount}}</td>
+              <td style="padding:10px 14px;border:1px solid #e5e7eb;font-size:13px;color:#3F5A10;font-weight:bold;">{{amount}}</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 14px;border:1px solid #e5e7eb;background:#f9fafb;font-weight:600;font-size:13px;color:#374151;">Tax</td>
+              <td style="padding:10px 14px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{tax}}</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 14px;border:1px solid #e5e7eb;background:#f9fafb;font-weight:600;font-size:13px;color:#374151;">Discount</td>
+              <td style="padding:10px 14px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{discount}}</td>
             </tr>
             <tr>
               <td style="padding:10px 14px;border:1px solid #e5e7eb;background:#f9fafb;font-weight:600;font-size:13px;color:#374151;">Points earned</td>

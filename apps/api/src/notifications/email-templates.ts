@@ -172,18 +172,28 @@ export function renderTransactionEmail(opts: {
   const brand = opts.brand || 'Loyalty Plus';
   const v = opts.vars;
   const redeemed = v['points_redeemed'] && v['points_redeemed'] !== '0' ? v['points_redeemed'] : '';
+  const amount = (v['sms_invoice'] ?? '').trim();
+  const tax = (v['tax_amount'] ?? '').trim();
+  const discount = (v['discount_amount'] ?? '').trim();
+  const hasTax = tax && tax !== '0' && tax !== '0.00';
+  const hasDiscount = discount && discount !== '0' && discount !== '0.00';
+  const earned = v['points_earned'] ?? '0';
+  const subjectAmount = amount && amount !== '0' && amount !== '0.00' ? ` · ${amount}` : '';
   return {
-    subject: `You earned ${v['points_earned'] ?? '0'} points — ${brand}`,
+    subject: `Purchase update${subjectAmount} — ${brand}`,
     html: renderShell({
       brand,
       title: 'Thank you for your purchase',
       subtitle: 'Your points have been updated',
       bodyHtml:
         greeting(opts.customerName) +
+        paragraph('Here is a summary of your visit.') +
         detailTable([
           v['sms_no'] ? detailRow('Receipt', v['sms_no']) : '',
-          v['sms_invoice'] ? detailRow('Amount', v['sms_invoice']) : '',
-          detailRow('Points earned', v['points_earned'] ?? '0', true),
+          detailRow('Amount', amount || '0.00', true),
+          hasTax ? detailRow('Tax', tax) : '',
+          hasDiscount ? detailRow('Discount', discount) : '',
+          detailRow('Points earned', earned, true),
           redeemed ? detailRow('Points redeemed', redeemed) : '',
           detailRow('Available points', v['total_points'] ?? v['remaing_balance'] ?? '0'),
           v['tier'] ? detailRow('Tier', v['tier']) : '',
