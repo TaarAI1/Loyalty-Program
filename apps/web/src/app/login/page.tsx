@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Eye, EyeOff, Loader2, ArrowRight } from 'lucide-react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useAuth } from '@/contexts/AuthContext';
 
 export default function LoginPage() {
@@ -69,10 +70,10 @@ export default function LoginPage() {
             <div className="w-10 h-1 bg-[#B9EB32] rounded-full mx-auto mb-5" />
             <h1 className="text-[28px] font-black text-[#F8F8F8] leading-tight tracking-tight mb-3">
               One loyalty experience.{' '}
-              <span className="text-[#B9EB32]">Online and in store.</span>
+              <span className="text-[#B9EB32]">Every system you sell through.</span>
             </h1>
             <p className="text-[#88C8FF]/85 text-[15px] leading-relaxed">
-              Unified loyalty for e‑commerce and POS — manage tiers, points, and retention in one place.
+              Unified loyalty for every sales system — manage tiers, points, and retention in one place.
             </p>
           </div>
         </div>
@@ -88,14 +89,16 @@ export default function LoginPage() {
 
         <div className="w-full max-w-[400px]">
           <div className="mb-10">
-            <Image
-              src="/brand/logo-navy.png"
-              alt="Loyalty Plus"
-              width={200}
-              height={48}
-              className="h-10 w-auto object-contain object-left"
-              priority
-            />
+            <Link href="/" aria-label="Back to Loyalty Plus home">
+              <Image
+                src="/brand/logo-navy.png"
+                alt="Loyalty Plus"
+                width={200}
+                height={48}
+                className="h-10 w-auto object-contain object-left"
+                priority
+              />
+            </Link>
           </div>
 
           <h2 className="text-[28px] font-black text-[#000820] mb-1.5 tracking-tight">
@@ -165,7 +168,11 @@ export default function LoginPage() {
           </form>
 
           <p className="text-center text-[#A0AEC0] text-xs mt-8">
-            © {new Date().getFullYear()} Loyalty Plus · All rights reserved
+            <Link href="/" className="font-semibold text-[#487898] hover:text-[#000820]">
+              ← Back to home
+            </Link>
+            <span className="mx-2">·</span>
+            © {new Date().getFullYear()} Loyalty Plus
           </p>
         </div>
       </div>

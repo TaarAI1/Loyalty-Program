@@ -1,6 +1,5 @@
-import { redirect } from 'next/navigation';
+import { LandingPage } from '@/components/landing/landing-page';
 
-// dev build test
 export default function RootPage() {
-  redirect('/dashboard');
+  return <LandingPage />;
 }

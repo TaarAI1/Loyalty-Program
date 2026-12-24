@@ -6,8 +6,8 @@ import { Providers } from './providers';
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'LoyaltyPlus',
-  description: 'Customer Loyalty Management System',
+  title: 'Loyalty Plus',
+  description: 'Turn shoppers into regulars — one loyalty identity for every sales system.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

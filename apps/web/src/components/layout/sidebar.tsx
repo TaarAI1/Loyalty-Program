@@ -33,7 +33,7 @@ export function Sidebar() {
 
   const navItems = [...baseNavItems, ...(user?.role === 'admin' ? adminNavItems : [])];
 
-  function handleLogout() { logout(); router.push('/login'); }
+  function handleLogout() { logout(); router.push('/'); }
 
   return (
     <aside className={cn(
