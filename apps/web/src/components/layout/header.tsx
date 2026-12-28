@@ -15,11 +15,12 @@ const titles: Record<string, string> = {
   '/segments':      'Segments',
   '/forms':         'Forms',
   '/feedback':      'Feedback',
+  '/clients':       'Clients',
 };
 
 export function Header() {
   const pathname = usePathname();
-  const { user }  = useAuth();
+  const { user, activeTenantName }  = useAuth();
   const title     = Object.entries(titles).find(([k]) => pathname.startsWith(k))?.[1] ?? 'Loyalty Plus';
 
   return (
@@ -28,6 +29,12 @@ export function Header() {
         <span className="text-[#487898] font-medium">Loyalty Plus</span>
         <ChevronRight className="w-3.5 h-3.5 text-[#A0AEC0]" />
         <span className="font-black text-[#000820]">{title}</span>
+        {activeTenantName && (
+          <>
+            <ChevronRight className="w-3.5 h-3.5 text-[#A0AEC0]" />
+            <span className="text-[#487898] font-medium">{activeTenantName}</span>
+          </>
+        )}
       </div>
 
       <div className="flex items-center gap-3">

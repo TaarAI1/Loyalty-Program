@@ -1,21 +1,26 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { useAuth } from '@/contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, activeTenantId } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!isLoading && !user) {
       router.replace('/login');
+      return;
     }
-  }, [user, isLoading, router]);
+    if (!isLoading && user?.role === 'platform_admin' && !activeTenantId && pathname !== '/clients') {
+      router.replace('/clients');
+    }
+  }, [user, isLoading, router, activeTenantId, pathname]);
 
   if (isLoading) {
     return (

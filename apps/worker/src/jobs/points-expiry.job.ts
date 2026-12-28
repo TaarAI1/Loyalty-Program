@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { EmailService } from '../services/email.service';
 import { formatPhoneNumber } from '@loyalty/shared';
+import { runForEachTenant } from '../tenant/run-for-tenants';
 
 @Injectable()
 export class PointsExpiryJob {
@@ -22,6 +23,12 @@ export class PointsExpiryJob {
     const start = Date.now();
     this.logger.log({ job: 'PointsExpiryJob' }, 'Starting points expiry job');
 
+    await runForEachTenant(this.prisma, () => this.runForTenant());
+
+    this.logger.log({ job: 'PointsExpiryJob', durationMs: Date.now() - start }, 'Points expiry job complete');
+  }
+
+  private async runForTenant() {
     for (const [days, flag] of [
       [7, 'notificationSent7d'],
       [3, 'notificationSent3d'],
@@ -39,8 +46,6 @@ export class PointsExpiryJob {
     } catch (err) {
       this.logger.error({ err }, 'expirePoints failed');
     }
-
-    this.logger.log({ job: 'PointsExpiryJob', durationMs: Date.now() - start }, 'Points expiry job complete');
   }
 
   private async sendExpiryWarnings(

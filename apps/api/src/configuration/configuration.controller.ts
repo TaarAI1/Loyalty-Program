@@ -13,25 +13,31 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ConfigurationService } from './configuration.service';
 import { Public } from '../auth/public.decorator';
+import { TenantsService } from '../tenant/tenants.service';
 
 @Controller('configuration')
 export class ConfigurationController {
   constructor(
     private readonly configurationService: ConfigurationService,
     private readonly config: ConfigService,
+    private readonly tenants: TenantsService,
   ) {}
 
-  /** Accept x-api-key or Authorization: Bearer <API_KEY> for external callers. */
-  private assertApiKey(headers: Record<string, string | string[] | undefined>) {
+  /** Accept tenant API keys, or the legacy env API_KEY mapped to the default client. */
+  private async assertApiKey(headers: Record<string, string | string[] | undefined>) {
     const rawAuth = headers['authorization'];
     const auth = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
     const rawKey = headers['x-api-key'];
     const headerKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
     const key = headerKey ?? auth?.replace(/^Bearer\s+/i, '');
-    const validKey = this.config.get<string>('API_KEY');
-    if (!validKey || !key || key !== validKey) {
+    if (!key) {
       throw new UnauthorizedException('Invalid or missing API key. Pass x-api-key or Authorization: Bearer <API_KEY>.');
     }
+    const tenantId = await this.tenants.resolveApiKey(key);
+    if (tenantId) return;
+    const validKey = this.config.get<string>('API_KEY');
+    if (validKey && key === validKey) return;
+    throw new UnauthorizedException('Invalid or missing API key. Pass x-api-key or Authorization: Bearer <API_KEY>.');
   }
 
   // ── Tiers ──────────────────────────────────────────────────────────────────
@@ -167,7 +173,7 @@ export class ConfigurationController {
    */
   @Public()
   @Post('send-email')
-  sendEmail(
+  async sendEmail(
     @Headers() headers: Record<string, string | string[] | undefined>,
     @Body()
     body: {
@@ -182,7 +188,7 @@ export class ConfigurationController {
       type?: string;
     },
   ) {
-    this.assertApiKey(headers);
+    await this.assertApiKey(headers);
     return this.configurationService.sendExternalEmail(body);
   }
 

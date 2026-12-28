@@ -21,8 +21,8 @@ export default function LoginPage() {
     if (!username.trim() || !password.trim()) return;
     setLoading(true);
     try {
-      await login(username.trim(), password);
-      router.push('/dashboard');
+      const authUser = await login(username.trim(), password);
+      router.push(authUser.role === 'platform_admin' ? '/clients' : '/dashboard');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Login failed');
     } finally {

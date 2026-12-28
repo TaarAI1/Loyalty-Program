@@ -4,6 +4,7 @@ import { Job } from 'bull';
 import { EmailService } from '../services/email.service';
 import { EmailJobPayload } from '@loyalty/shared';
 import { QUEUE_EMAIL } from './queue.constants';
+import { DEFAULT_TENANT_ID, runWithTenant } from '../tenant/tenant-context';
 
 @Processor(QUEUE_EMAIL)
 export class EmailProcessor {
@@ -19,7 +20,7 @@ export class EmailProcessor {
     );
 
     try {
-      await this.emailService.send(job.data);
+      await runWithTenant(job.data.tenantId ?? DEFAULT_TENANT_ID, () => this.emailService.send(job.data));
       this.logger.log({ jobId: job.id, to: job.data.to }, 'Email job completed');
     } catch (err) {
       this.logger.error({ jobId: job.id, to: job.data.to, err }, 'Email job failed');

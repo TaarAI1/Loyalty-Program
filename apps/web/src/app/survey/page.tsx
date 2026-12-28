@@ -214,6 +214,9 @@ function SurveyContent() {
   const searchParams  = useSearchParams();
   const retailproId   = searchParams.get('retailpro_id')  ?? '';
   const transactionId = searchParams.get('transaction_id') ?? '';
+  const tenantId      = searchParams.get('tenant_id') ?? '';
+  const sig           = searchParams.get('sig') ?? '';
+  const tenantQuery   = `tenant_id=${encodeURIComponent(tenantId)}&sig=${encodeURIComponent(sig)}&retailpro_id=${encodeURIComponent(retailproId)}&transaction_id=${encodeURIComponent(transactionId)}`;
 
   const [form, setForm]                 = useState<ActiveForm | null>(null);
   const [customerName, setCustomerName] = useState<string | null>(null);
@@ -242,7 +245,7 @@ function SurveyContent() {
     }
     try {
       const validateRes = await axios.get(
-        `${API_URL}/forms/web/validate?retailpro_id=${encodeURIComponent(retailproId)}&transaction_id=${encodeURIComponent(transactionId)}`
+        `${API_URL}/forms/web/validate?${tenantQuery}`
       );
       if (!validateRes.data.valid) {
         setBlocked(validateRes.data.reason as 'transaction_not_found' | 'transaction_not_yours' | 'already_submitted');
@@ -250,8 +253,8 @@ function SurveyContent() {
         return;
       }
       const [formRes, nameRes] = await Promise.allSettled([
-        axios.get(`${API_URL}/forms/web/active`),
-        axios.get(`${API_URL}/forms/web/customer?retailpro_id=${encodeURIComponent(retailproId)}`),
+        axios.get(`${API_URL}/forms/web/active?${tenantQuery}`),
+        axios.get(`${API_URL}/forms/web/customer?${tenantQuery}`),
       ]);
       if (formRes.status === 'fulfilled' && formRes.value.data) {
         setForm(formRes.value.data);
@@ -266,7 +269,7 @@ function SurveyContent() {
     } finally {
       setLoading(false);
     }
-  }, [retailproId, transactionId]);
+  }, [retailproId, transactionId, tenantId, sig, tenantQuery]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -275,7 +278,7 @@ function SurveyContent() {
     if (submitted || blocked) return;
     const interval = setInterval(async () => {
       try {
-        const res = await axios.get(`${API_URL}/forms/web/active`);
+        const res = await axios.get(`${API_URL}/forms/web/active?${tenantQuery}`);
         if (!res.data) return;
         const refreshed = res.data as ActiveForm;
         setForm((prev) => {
@@ -341,6 +344,8 @@ function SurveyContent() {
         formId:        form.id,
         retailproId:   retailproId   || undefined,
         transactionId: transactionId || undefined,
+        tenantId:      tenantId      || undefined,
+        sig:           sig           || undefined,
         answers: form.formQuestions.map((fq) => ({
           questionId: fq.question.id,
           value: answers[fq.question.id] ?? '',

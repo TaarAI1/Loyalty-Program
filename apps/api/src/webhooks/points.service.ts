@@ -10,6 +10,8 @@ import {
 } from '@loyalty/shared';
 import { LoyaltyTier, Customer, Prisma } from '@prisma/client';
 import { SegmentationService } from '../segmentation/segmentation.service';
+import { requireTenantId } from '../tenant/tenant-context';
+import { buildSurveyUrl } from '../tenant/survey-token';
 
 export interface ProcessTransactionResult {
   success: boolean;
@@ -658,8 +660,13 @@ export class PointsService {
         data: { totalPoints: newBalance },
       });
 
-      await tx.transaction.update({
+      const redeemTx = await tx.transaction.findFirst({
         where: { retailproTransactionId: params.transactionId },
+        select: { id: true },
+      });
+      if (!redeemTx) throw new BadRequestException('Transaction not found');
+      await tx.transaction.update({
+        where: { id: redeemTx.id },
         data: {
           pointsRedeemed: params.pointsToRedeem,
           redemptionAmount: params.pointsToRedeem, // 1 point = 1 currency unit
@@ -816,7 +823,7 @@ export class PointsService {
     const tx = result.transaction;
     const txId = tx.retailproTransactionId ?? tx.receiptNo ?? '';
     const amount = this.resolveDisplayAmount(tx);
-    const surveyUrl = `${resolveWebBaseUrl()}/survey?retailpro_id=${encodeURIComponent(c.retailproId ?? '')}&transaction_id=${encodeURIComponent(txId)}`;
+    const surveyUrl = buildSurveyUrl(resolveWebBaseUrl(), requireTenantId(), c.retailproId ?? '', txId);
     return {
       sms_invoice: this.money(amount),
       sms_no: tx.receiptNo || tx.retailproTransactionId || 'N/A',

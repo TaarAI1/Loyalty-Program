@@ -7,6 +7,7 @@ import {
   EmailJobPayload,
 } from '@loyalty/shared';
 import { QUEUE_WHATSAPP, QUEUE_SMS, QUEUE_EMAIL } from './queue.constants';
+import { requireTenantId } from '../tenant/tenant-context';
 
 @Injectable()
 export class QueueService {
@@ -19,7 +20,7 @@ export class QueueService {
   ) {}
 
   async enqueueWhatsApp(payload: WhatsAppJobPayload, opts?: { delay?: number }) {
-    const job = await this.waQueue.add('send', payload, {
+    const job = await this.waQueue.add('send', { ...payload, tenantId: payload.tenantId ?? requireTenantId() }, {
       delay: opts?.delay,
       attempts: payload.manualSend ? 1 : 3,  // no retries for manual sends — prevents duplicate log entries
       backoff: { type: 'exponential', delay: 2000 },
@@ -32,7 +33,7 @@ export class QueueService {
   }
 
   async enqueueSMS(payload: SMSJobPayload, opts?: { delay?: number }) {
-    const job = await this.smsQueue.add('send', payload, {
+    const job = await this.smsQueue.add('send', { ...payload, tenantId: payload.tenantId ?? requireTenantId() }, {
       delay: opts?.delay,
       attempts: 3,
       backoff: { type: 'exponential', delay: 2000 },
@@ -42,7 +43,7 @@ export class QueueService {
   }
 
   async enqueueEmail(payload: EmailJobPayload, opts?: { delay?: number }) {
-    const job = await this.emailQueue.add('send', payload, {
+    const job = await this.emailQueue.add('send', { ...payload, tenantId: payload.tenantId ?? requireTenantId() }, {
       delay: opts?.delay,
       attempts: 3,
       backoff: { type: 'exponential', delay: 2000 },

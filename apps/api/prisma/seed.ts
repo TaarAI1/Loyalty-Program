@@ -1,15 +1,23 @@
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
+const TENANT_ID = '00000000-0000-4000-8000-000000000001';
 
 async function main() {
   console.log('🌱 Seeding database...');
 
+  await prisma.tenant.upsert({
+    where: { id: TENANT_ID },
+    update: {},
+    create: { id: TENANT_ID, name: 'Default Client', slug: 'default', status: 'active' },
+  });
+
   // Default loyalty tiers
   await prisma.loyaltyTier.upsert({
-    where: { name: 'Classic' },
+    where: { tenantId_name: { tenantId: TENANT_ID, name: 'Classic' } },
     update: {},
     create: {
+      tenantId: TENANT_ID,
       name: 'Classic',
       pointsFrom: 0,
       pointsTo: 2000,
@@ -24,9 +32,10 @@ async function main() {
   });
 
   await prisma.loyaltyTier.upsert({
-    where: { name: 'Silver' },
+    where: { tenantId_name: { tenantId: TENANT_ID, name: 'Silver' } },
     update: {},
     create: {
+      tenantId: TENANT_ID,
       name: 'Silver',
       pointsFrom: 2001,
       pointsTo: 5501,
@@ -41,9 +50,10 @@ async function main() {
   });
 
   await prisma.loyaltyTier.upsert({
-    where: { name: 'Gold' },
+    where: { tenantId_name: { tenantId: TENANT_ID, name: 'Gold' } },
     update: {},
     create: {
+      tenantId: TENANT_ID,
       name: 'Gold',
       pointsFrom: 5502,
       pointsTo: 20502,
@@ -58,9 +68,10 @@ async function main() {
   });
 
   await prisma.loyaltyTier.upsert({
-    where: { name: 'Platinum' },
+    where: { tenantId_name: { tenantId: TENANT_ID, name: 'Platinum' } },
     update: {},
     create: {
+      tenantId: TENANT_ID,
       name: 'Platinum',
       pointsFrom: 20503,
       pointsTo: null,
@@ -82,10 +93,10 @@ async function main() {
 
   // Default WhatsApp config placeholder
   await prisma.whatsappConfig.upsert({
-    where: { id: 1 },
+    where: { tenantId: TENANT_ID },
     update: {},
     create: {
-      id: 1,
+      tenantId: TENANT_ID,
       apiProvider: 'meta',
       templateExpiry: 'points_expiry_notification',
       templateBirthday: 'birthday_discount',
@@ -97,16 +108,16 @@ async function main() {
 
   // Default SMS config placeholder
   await prisma.smsConfig.upsert({
-    where: { id: 1 },
+    where: { tenantId: TENANT_ID },
     update: {},
-    create: { id: 1, provider: 'twilio', isActive: false },
+    create: { tenantId: TENANT_ID, provider: 'twilio', isActive: false },
   });
 
   // Default email config placeholder
   await prisma.emailConfig.upsert({
-    where: { id: 1 },
+    where: { tenantId: TENANT_ID },
     update: {},
-    create: { id: 1, provider: 'sendgrid', isActive: false },
+    create: { tenantId: TENANT_ID, provider: 'sendgrid', isActive: false },
   });
 
   console.log('✅ Seeding complete');

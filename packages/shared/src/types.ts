@@ -88,6 +88,7 @@ export interface TierDistributionItem {
 
 // BullMQ job payloads
 export interface WhatsAppJobPayload {
+  tenantId?: string;
   to: string;
   templateName: string;
   customerName: string;
@@ -99,6 +100,7 @@ export interface WhatsAppJobPayload {
 }
 
 export interface SMSJobPayload {
+  tenantId?: string;
   to: string;
   message: string;
   customerId?: string;
@@ -107,6 +109,7 @@ export interface SMSJobPayload {
 }
 
 export interface EmailJobPayload {
+  tenantId?: string;
   to: string;
   subject: string;
   html: string;

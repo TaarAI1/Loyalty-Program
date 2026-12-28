@@ -298,7 +298,7 @@ class KioskViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _state.update { it.copy(isLookingUp = true, lookupToast = null) }
             try {
-                val customer = KioskApi.lookupCustomer(prefs.apiUrl, phone)
+                val customer = KioskApi.lookupCustomer(prefs.apiUrl, phone, prefs.pairingCode)
                 _state.update {
                     it.copy(
                         isLookingUp = false,

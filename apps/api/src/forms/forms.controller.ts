@@ -128,7 +128,7 @@ export class FormsController {
 
   @Public()
   @Get('kiosk/lookup-customer')
-  kioskLookupCustomer(@Query('phone') phone: string) {
+  kioskLookupCustomer(@Query('phone') phone: string, @Query('code') _code: string) {
     return this.formsService.kioskLookupCustomer(phone);
   }
 
@@ -217,6 +217,8 @@ export class FormsController {
     formId: number;
     retailproId?: string;
     transactionId?: string;
+    tenantId?: string;
+    sig?: string;
     customerName?: string;
     customerPhone?: string;
     answers: { questionId: number; value: string }[];

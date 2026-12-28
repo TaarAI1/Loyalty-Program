@@ -21,6 +21,7 @@ import { UsersModule } from './users/users.module';
 import { SeedModule } from './seed/seed.module';
 import { SegmentsModule } from './segments/segments.module';
 import { FormsModule } from './forms/forms.module';
+import { TenantModule } from './tenant/tenant.module';
 
 @Module({
   imports: [
@@ -83,6 +84,7 @@ import { FormsModule } from './forms/forms.module';
     DashboardModule,
     SegmentsModule,
     FormsModule,
+    TenantModule,
     HealthModule,
   ],
   providers: [

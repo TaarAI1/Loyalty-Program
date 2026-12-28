@@ -2,6 +2,7 @@ import { Injectable, ConflictException, NotFoundException } from '@nestjs/common
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionService } from '../configuration/encryption.service';
+import { runWithBypass } from '../tenant/tenant-context';
 
 @Injectable()
 export class UsersService {
@@ -35,7 +36,7 @@ export class UsersService {
   }
 
   async create(username: string, password: string, role: string) {
-    const exists = await this.prisma.user.findUnique({ where: { username } });
+    const exists = await runWithBypass(() => this.prisma.user.findUnique({ where: { username } }));
     if (exists) throw new ConflictException('Username already taken');
     const hash = await bcrypt.hash(password, 10);
     const user = await this.prisma.user.create({
@@ -58,7 +59,7 @@ export class UsersService {
     }
     const data: Record<string, unknown> = {};
     if (dto.username && dto.username !== user.username) {
-      const taken = await this.prisma.user.findUnique({ where: { username: dto.username } });
+      const taken = await runWithBypass(() => this.prisma.user.findUnique({ where: { username: dto.username } }));
       if (taken) throw new ConflictException('Username already taken');
       data['username'] = dto.username;
     }

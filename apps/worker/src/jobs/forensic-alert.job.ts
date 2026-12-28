@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../services/email.service';
+import { requireTenantId } from '../tenant/tenant-context';
+import { runForEachTenant } from '../tenant/run-for-tenants';
 
 interface SuspectRow {
   customer_name: string;
@@ -33,6 +35,11 @@ export class ForensicAlertJob {
     const start = Date.now();
     this.logger.log({ job: 'ForensicAlertJob' }, 'Starting forensic alert job');
 
+    await runForEachTenant(this.prisma, () => this.runForTenant());
+    this.logger.log({ job: 'ForensicAlertJob', durationMs: Date.now() - start }, 'Forensic alert job complete');
+  }
+
+  private async runForTenant() {
     try {
       const suspects = await this.prisma.$queryRaw<SuspectRow[]>`
         SELECT
@@ -45,7 +52,8 @@ export class ForensicAlertJob {
           SUM(t.sale_amount)::float                                      AS total_amount
         FROM transactions t
         JOIN customers c ON c.id = t.customer_id
-        WHERE t.transaction_date >= NOW() - ${WINDOW}::interval
+        WHERE t.tenant_id = ${requireTenantId()}::uuid
+          AND t.transaction_date >= NOW() - ${WINDOW}::interval
         GROUP BY c.country_code, c.mobile_number, c.name
         HAVING COUNT(t.id) >= ${TX_THRESHOLD}
       `;
@@ -60,8 +68,6 @@ export class ForensicAlertJob {
     } catch (err) {
       this.logger.error({ err }, 'ForensicAlertJob failed');
     }
-
-    this.logger.log({ job: 'ForensicAlertJob', durationMs: Date.now() - start }, 'Forensic alert job complete');
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionService } from './encryption.service';
 import { QueueService } from '../queue/queue.service';
 import { OracleService } from '../oracle/oracle.service';
+import { requireTenantId } from '../tenant/tenant-context';
 import { renderEmail } from '../notifications/email-templates';
 import {
   formatPhoneNumber,
@@ -989,7 +990,8 @@ export class ConfigurationService {
         SUM(t.sale_amount)::float as total_amount
       FROM transactions t
       JOIN customers c ON c.id = t.customer_id
-      WHERE t.transaction_date >= NOW() - INTERVAL '3 days'
+      WHERE t.tenant_id = ${requireTenantId()}::uuid
+        AND t.transaction_date >= NOW() - INTERVAL '3 days'
       GROUP BY c.country_code, c.mobile_number, c.name
       HAVING COUNT(t.id) >= 5
     `;

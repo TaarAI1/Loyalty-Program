@@ -4,6 +4,7 @@ import { Job } from 'bull';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { WhatsAppJobPayload } from '@loyalty/shared';
 import { QUEUE_WHATSAPP } from './queue.constants';
+import { DEFAULT_TENANT_ID, runWithTenant } from '../tenant/tenant-context';
 
 @Processor(QUEUE_WHATSAPP)
 export class WhatsAppProcessor {
@@ -19,7 +20,7 @@ export class WhatsAppProcessor {
     );
 
     try {
-      await this.whatsappService.send(job.data);
+      await runWithTenant(job.data.tenantId ?? DEFAULT_TENANT_ID, () => this.whatsappService.send(job.data));
       this.logger.log({ jobId: job.id, to: job.data.to }, 'WhatsApp job completed');
     } catch (err) {
       this.logger.error(

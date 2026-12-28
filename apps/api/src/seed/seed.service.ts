@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { resolveWebBaseUrl } from '@loyalty/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { requireTenantId } from '../tenant/tenant-context';
 
 const CUSTOMERS = [
   { name: 'Ahmed Ali',       mobile: '3001234567', email: 'ahmed.ali@example.com',       dob: '1985-03-15', gender: 'male',   region: 'South',   store: 'Karachi Main',        city: 'Karachi',    area: 'Saddar',     occupation: 'Business Owner',  maritalStatus: 'married', preferredChannel: 'whatsapp', segment: 'loyal' },
@@ -266,7 +267,7 @@ export class SeedService {
   private async ensureTiers() {
     for (const tier of DEFAULT_TIERS) {
       await this.prisma.loyaltyTier.upsert({
-        where: { name: tier.name },
+        where: { tenantId_name: { tenantId: requireTenantId(), name: tier.name } },
         update: {},
         create: {
           name: tier.name,

@@ -13,6 +13,7 @@ export class RolesGuard implements CanActivate {
     ]);
     if (!requiredRoles) return true;
     const { user } = context.switchToHttp().getRequest();
+    if (user?.role === 'platform_admin' && requiredRoles.includes('admin')) return true;
     return requiredRoles.includes(user?.role);
   }
 }

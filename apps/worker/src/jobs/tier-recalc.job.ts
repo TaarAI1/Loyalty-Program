@@ -4,6 +4,7 @@ import { LoyaltyTier } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { formatPhoneNumber } from '@loyalty/shared';
+import { runForEachTenant } from '../tenant/run-for-tenants';
 
 @Injectable()
 export class TierRecalcJob {
@@ -19,6 +20,11 @@ export class TierRecalcJob {
   async handle() {
     this.logger.log({ job: 'TierRecalcJob' }, 'Starting tier recalculation job');
     const start = Date.now();
+    await runForEachTenant(this.prisma, () => this.runForTenant());
+    this.logger.log({ job: 'TierRecalcJob', durationMs: Date.now() - start }, 'Tier recalculation complete');
+  }
+
+  private async runForTenant() {
     let upgraded = 0;
     let processed = 0;
 
@@ -88,11 +94,11 @@ export class TierRecalcJob {
         }
       }
     } catch (err) {
-      this.logger.error({ err, durationMs: Date.now() - start }, 'TierRecalcJob failed');
+      this.logger.error({ err }, 'TierRecalcJob failed');
     }
 
     this.logger.log(
-      { job: 'TierRecalcJob', processed, upgraded, durationMs: Date.now() - start },
+      { job: 'TierRecalcJob', processed, upgraded },
       'Tier recalculation complete',
     );
   }

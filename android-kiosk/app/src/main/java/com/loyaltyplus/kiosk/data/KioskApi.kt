@@ -61,10 +61,11 @@ object KioskApi {
         return response.body()
     }
 
-    suspend fun lookupCustomer(apiUrl: String, phone: String): CustomerDto {
+    suspend fun lookupCustomer(apiUrl: String, phone: String, pairingCode: String): CustomerDto {
         val base = normalizeBaseUrl(apiUrl)
         val response = client.get("$base/forms/kiosk/lookup-customer") {
             parameter("phone", phone.trim())
+            parameter("code", pairingCode.trim().uppercase())
         }
         if (!response.status.isSuccess()) {
             val body = response.bodyAsText()

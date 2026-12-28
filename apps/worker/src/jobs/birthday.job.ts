@@ -3,6 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { formatPhoneNumber } from '@loyalty/shared';
+import { requireTenantId } from '../tenant/tenant-context';
+import { runForEachTenant } from '../tenant/run-for-tenants';
 
 @Injectable()
 export class BirthdayJob {
@@ -18,13 +20,16 @@ export class BirthdayJob {
   async handle() {
     this.logger.log({ job: 'BirthdayJob' }, 'Starting birthday job');
     const start = Date.now();
+    await runForEachTenant(this.prisma, (tenantId) => this.runForTenant(tenantId));
+    this.logger.log({ job: 'BirthdayJob', durationMs: Date.now() - start }, 'Birthday job complete');
+  }
 
+  private async runForTenant(tenantId: string) {
     const today = new Date();
     const month = today.getMonth() + 1;
     const day = today.getDate();
 
     try {
-      // Load WhatsApp config once for birthday var values
       const waConfig = await this.prisma.whatsappConfig.findFirst({ where: { id: 1 } });
 
       const customers = await this.prisma.$queryRaw<
@@ -33,11 +38,12 @@ export class BirthdayJob {
         SELECT id::text, name, mobile_number, country_code
         FROM customers
         WHERE is_active = true
+          AND tenant_id = ${requireTenantId()}::uuid
           AND EXTRACT(MONTH FROM date_of_birth) = ${month}
           AND EXTRACT(DAY FROM date_of_birth) = ${day}
       `;
 
-      this.logger.log({ count: customers.length, month, day }, 'Birthday customers found');
+      this.logger.log({ tenantId, count: customers.length, month, day }, 'Birthday customers found');
 
       for (const customer of customers) {
         try {
@@ -61,9 +67,7 @@ export class BirthdayJob {
         }
       }
     } catch (err) {
-      this.logger.error({ err, durationMs: Date.now() - start }, 'BirthdayJob failed');
+      this.logger.error({ err, tenantId }, 'BirthdayJob tenant run failed');
     }
-
-    this.logger.log({ job: 'BirthdayJob', durationMs: Date.now() - start }, 'Birthday job complete');
   }
 }

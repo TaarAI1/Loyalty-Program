@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { requireTenantId } from '../tenant/tenant-context';
 import { QueueService } from '../queue/queue.service';
 import { formatPhoneNumber, getExpiryDate } from '@loyalty/shared';
 
@@ -497,6 +498,7 @@ export class CustomersService {
       JOIN transactions t ON t.id = ti.transaction_id
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${id}::uuid
+        AND t.tenant_id = ${requireTenantId()}::uuid
         AND ti.dcs IS NOT NULL
         AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL
@@ -601,7 +603,7 @@ export class CustomersService {
   async getPersona(id: string) {
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const where = UUID_RE.test(id) ? { id } : { retailproId: id };
-    const customer = await this.prisma.customer.findUnique({
+    const customer = await this.prisma.customer.findFirst({
       where,
       select: {
         id: true,
@@ -699,6 +701,7 @@ export class CustomersService {
       SELECT TRIM(TO_CHAR(transaction_date, 'Day')) AS day_name, COUNT(*)::int AS cnt
       FROM transactions
       WHERE customer_id = ${customerId}::uuid
+        AND tenant_id = ${requireTenantId()}::uuid
       GROUP BY day_name
       ORDER BY cnt DESC
       LIMIT 1
@@ -713,6 +716,7 @@ export class CustomersService {
         ARRAY_AGG(TO_CHAR(transaction_date, 'DD-Mon-YYYY') ORDER BY transaction_date DESC) AS visit_dates
       FROM transactions
       WHERE customer_id = ${customerId}::uuid
+        AND tenant_id = ${requireTenantId()}::uuid
       GROUP BY day_name
     `;
     const dayOrder = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -730,6 +734,7 @@ export class CustomersService {
       JOIN transactions t ON t.id = ti.transaction_id
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${customerId}::uuid
+        AND t.tenant_id = ${requireTenantId()}::uuid
         AND ti.dcs IS NOT NULL
         AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL

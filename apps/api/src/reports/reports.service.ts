@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import { requireTenantId } from '../tenant/tenant-context';
 
 export interface ReportFilters {
   region?: string;
@@ -131,7 +132,8 @@ export class ReportsService {
       FROM transactions t
       JOIN customers c ON c.id = t.customer_id
       WHERE 
-        t.transaction_date BETWEEN ${startDate} AND ${endDate}
+        t.tenant_id = ${requireTenantId()}::uuid
+        AND t.transaction_date BETWEEN ${startDate} AND ${endDate}
         AND EXTRACT(MONTH FROM t.transaction_date) = EXTRACT(MONTH FROM c.date_of_birth)
         AND EXTRACT(DAY FROM t.transaction_date) = EXTRACT(DAY FROM c.date_of_birth)
         ${region ? Prisma.sql`AND t.region = ${region}` : Prisma.empty}
@@ -230,7 +232,8 @@ export class ReportsService {
         SUM(t.points_redeemed)::int as loyalty_redemption
       FROM transactions t
       JOIN customers c ON c.id = t.customer_id
-      WHERE t.transaction_date BETWEEN ${startDate} AND ${endDate}
+      WHERE t.tenant_id = ${requireTenantId()}::uuid
+        AND t.transaction_date BETWEEN ${startDate} AND ${endDate}
         ${region ? Prisma.sql`AND t.region = ${region}` : Prisma.empty}
         ${store ? Prisma.sql`AND t.store = ${store}` : Prisma.empty}
         ${outletQuery ? Prisma.sql`AND t.outlet ILIKE ${`%${outletQuery}%`}` : Prisma.empty}
@@ -294,7 +297,8 @@ export class ReportsService {
         JOIN customers c
           ON ('+' || c.country_code || c.mobile_number) = fa.mobile_number
           OR (c.country_code || c.mobile_number) = fa.mobile_number
-        WHERE 1=1
+        WHERE fa.tenant_id = ${requireTenantId()}::uuid
+          AND c.tenant_id = ${requireTenantId()}::uuid
           ${dateFrom ? Prisma.sql`AND fa.alert_date >= ${new Date(dateFrom)}` : Prisma.empty}
           ${dateTo ? Prisma.sql`AND fa.alert_date <= ${new Date(dateTo)}` : Prisma.empty}
           ${store ? Prisma.sql`AND ${store} = ANY(fa.stores)` : Prisma.empty}

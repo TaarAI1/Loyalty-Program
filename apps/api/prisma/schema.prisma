@@ -7,9 +7,42 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Tenant {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(150)
+  slug      String   @unique @db.VarChar(80)
+  status    String   @default("active") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  apiKeys TenantApiKey[]
+  users   User[]
+
+  @@map("tenants")
+}
+
+model TenantApiKey {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  name       String    @db.VarChar(100)
+  keyHash    String    @map("key_hash") @db.VarChar(128)
+  keyPrefix  String    @map("key_prefix") @db.VarChar(16)
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([keyHash])
+  @@map("tenant_api_keys")
+}
+
+
 model LoyaltyTier {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id                Int       @id @default(autoincrement())
-  name              String    @unique @db.VarChar(50)
+  name              String    @db.VarChar(50)
   pointsFrom        Int       @map("points_from")
   pointsTo          Int?      @map("points_to")
   spendFrom         Decimal   @map("spend_from") @db.Decimal(10, 2)
@@ -22,12 +55,15 @@ model LoyaltyTier {
   customers         Customer[]
   campaigns         Campaign[]
 
+  @@index([tenantId])
+  @@unique([tenantId, name])
   @@map("loyalty_tiers")
 }
 
 model Customer {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id              String    @id @default(uuid()) @db.Uuid
-  retailproId     String?   @unique @map("retailpro_id") @db.VarChar(100)
+  retailproId     String?   @map("retailpro_id") @db.VarChar(100)
   name            String    @db.VarChar(255)
   mobileNumber    String    @map("mobile_number") @db.VarChar(20)
   countryCode     String    @default("92") @map("country_code") @db.VarChar(5)
@@ -67,12 +103,15 @@ model Customer {
   notificationLogs  NotificationLog[]
   customerNotes     CustomerNote[]
 
-  @@unique([mobileNumber, countryCode])
+  @@unique([tenantId, mobileNumber, countryCode])
+  @@unique([tenantId, retailproId])
   @@index([tierId])
+  @@index([tenantId])
   @@map("customers")
 }
 
 model CustomerNote {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id         Int      @id @default(autoincrement())
   customerId String   @map("customer_id") @db.Uuid
   body       String
@@ -82,12 +121,14 @@ model CustomerNote {
   customer   Customer @relation(fields: [customerId], references: [id])
 
   @@index([customerId])
+  @@index([tenantId])
   @@map("customer_notes")
 }
 
 model Transaction {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id                      String    @id @default(uuid()) @db.Uuid
-  retailproTransactionId  String    @unique @map("retailpro_transaction_id") @db.VarChar(100)
+  retailproTransactionId  String    @map("retailpro_transaction_id") @db.VarChar(100)
   customerId              String    @map("customer_id") @db.Uuid
   transactionDate         DateTime  @map("transaction_date")
   saleAmount              Decimal   @map("sale_amount") @db.Decimal(10, 2)
@@ -120,10 +161,13 @@ model Transaction {
   @@index([customerId, transactionDate], name: "idx_customer_date")
   @@index([retailproTransactionId], name: "idx_retailpro_id")
   @@index([originalRetailproId], name: "idx_original_retailpro_id")
+  @@index([tenantId])
+  @@unique([tenantId, retailproTransactionId])
   @@map("transactions")
 }
 
 model TransactionItem {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id            BigInt   @id @default(autoincrement())
   transactionId String   @map("transaction_id") @db.Uuid
   sku           String?  @db.VarChar(100)
@@ -141,10 +185,12 @@ model TransactionItem {
   transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
 
   @@index([transactionId], name: "idx_item_transaction")
+  @@index([tenantId])
   @@map("transaction_items")
 }
 
 model PointsLedger {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id              BigInt    @id @default(autoincrement())
   customerId      String    @map("customer_id") @db.Uuid
   transactionId   String?   @map("transaction_id") @db.Uuid
@@ -159,10 +205,12 @@ model PointsLedger {
   transaction Transaction? @relation(fields: [transactionId], references: [id])
 
   @@index([customerId, createdAt], name: "idx_ledger_customer_created")
+  @@index([tenantId])
   @@map("points_ledger")
 }
 
 model PointsExpiry {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id                    BigInt    @id @default(autoincrement())
   customerId            String    @map("customer_id") @db.Uuid
   pointsAmount          Int       @map("points_amount")
@@ -179,11 +227,13 @@ model PointsExpiry {
 
   @@index([expiryDate, isExpired])
   @@index([customerId, isExpired, expiryDate])
+  @@index([tenantId])
   @@map("points_expiry")
 }
 
 model WhatsappConfig {
-  id                    Int       @id @default(1)
+  tenantId          String?   @unique @map("tenant_id") @db.Uuid
+  id                    Int       @id @default(autoincrement())
   apiProvider           String    @default("meta") @map("api_provider") @db.VarChar(50)
   accessToken           String?   @map("access_token")
   phoneNumberId         String?   @map("phone_number_id") @db.VarChar(100)
@@ -205,11 +255,13 @@ model WhatsappConfig {
   regVarOrderNo1        String?   @map("reg_var_order_no_1")
   regVarDispatched1     String?   @map("reg_var_dispatched_order1")
 
+  @@index([tenantId])
   @@map("whatsapp_config")
 }
 
 model SmsConfig {
-  id            Int       @id @default(1)
+  tenantId          String?   @unique @map("tenant_id") @db.Uuid
+  id            Int       @id @default(autoincrement())
   provider      String    @default("twilio") @db.VarChar(50)
   accountSid    String?   @map("account_sid")
   authToken     String?   @map("auth_token")
@@ -217,11 +269,13 @@ model SmsConfig {
   isActive      Boolean   @default(true) @map("is_active")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
+  @@index([tenantId])
   @@map("sms_config")
 }
 
 model EmailConfig {
-  id               Int       @id @default(1)
+  tenantId          String?   @unique @map("tenant_id") @db.Uuid
+  id               Int       @id @default(autoincrement())
   provider         String    @default("smtp") @db.VarChar(50)
   smtpHost         String?   @map("smtp_host") @db.VarChar(255)
   smtpPort         Int?      @map("smtp_port")
@@ -241,11 +295,13 @@ model EmailConfig {
   isActive                 Boolean @default(true)  @map("is_active")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
+  @@index([tenantId])
   @@map("email_config")
 }
 
 model OracleConfig {
-  id            Int      @id @default(1)
+  tenantId          String?   @unique @map("tenant_id") @db.Uuid
+  id            Int      @id @default(autoincrement())
   host          String   @default("")
   port          Int      @default(1521)
   dbUser        String   @default("") @map("db_user")
@@ -254,10 +310,12 @@ model OracleConfig {
   subsidiarySid String?  @map("subsidiary_sid")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
+  @@index([tenantId])
   @@map("oracle_config")
 }
 
 model NotificationLog {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id            BigInt    @id @default(autoincrement())
   customerId    String?   @map("customer_id") @db.Uuid
   type          String?   @db.VarChar(50)
@@ -273,10 +331,12 @@ model NotificationLog {
   @@index([customerId])
   @@index([status])
   @@index([channel])
+  @@index([tenantId])
   @@map("notification_logs")
 }
 
 model ForensicAlert {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id                    BigInt    @id @default(autoincrement())
   mobileNumber          String    @map("mobile_number") @db.VarChar(20)
   rule                  String?   @db.VarChar(50)
@@ -289,10 +349,12 @@ model ForensicAlert {
   alertDate             DateTime  @default(now()) @map("alert_date")
 
   @@index([mobileNumber, rule, alertDate])
+  @@index([tenantId])
   @@map("forensic_alerts")
 }
 
 model PointsRule {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id          Int      @id @default(autoincrement())
   type        String   @db.VarChar(50)   // welcome_bonus | birthday_multiplier | first_purchase_bonus | global_multiplier
   name        String   @db.VarChar(100)
@@ -303,10 +365,12 @@ model PointsRule {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
+  @@index([tenantId])
   @@map("points_rules")
 }
 
 model Campaign {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id           Int      @id @default(autoincrement())
   name         String   @db.VarChar(150)
   description  String?
@@ -320,10 +384,12 @@ model Campaign {
 
   targetTier LoyaltyTier? @relation(fields: [targetTierId], references: [id])
 
+  @@index([tenantId])
   @@map("campaigns")
 }
 
 model User {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id                Int      @id @default(autoincrement())
   username          String   @unique @db.VarChar(100)
   passwordHash      String   @map("password_hash")
@@ -333,10 +399,14 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
   @@map("users")
 }
 
 model AuditLog {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id          BigInt    @id @default(autoincrement())
   entity      String    @db.VarChar(100)
   entityId    String?   @map("entity_id") @db.VarChar(255)
@@ -349,10 +419,12 @@ model AuditLog {
   createdAt   DateTime  @default(now()) @map("created_at")
 
   @@index([entity, entityId])
+  @@index([tenantId])
   @@map("audit_log")
 }
 
 model WebhookLog {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id             BigInt   @id @default(autoincrement())
   transactionId  String?  @map("transaction_id") @db.VarChar(100)
   customerMobile String?  @map("customer_mobile") @db.VarChar(20)
@@ -366,10 +438,12 @@ model WebhookLog {
 
   @@index([customerMobile])
   @@index([createdAt])
+  @@index([tenantId])
   @@map("webhook_logs")
 }
 
 model SurveyQuestion {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id           Int      @id @default(autoincrement())
   text         String
   questionType String   @default("text") @map("question_type") @db.VarChar(20)
@@ -380,10 +454,12 @@ model SurveyQuestion {
 
   formQuestions SurveyFormQuestion[]
 
+  @@index([tenantId])
   @@map("survey_questions")
 }
 
 model SurveyForm {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id        Int      @id @default(autoincrement())
   name      String   @db.VarChar(255)
   status    String   @default("active") @db.VarChar(20)
@@ -395,10 +471,12 @@ model SurveyForm {
   assignments   FormAssignment[]
   formResponses FormResponse[]
 
+  @@index([tenantId])
   @@map("survey_forms")
 }
 
 model SurveyFormQuestion {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id         Int    @id @default(autoincrement())
   formId     Int    @map("form_id")
   questionId Int    @map("question_id")
@@ -409,10 +487,12 @@ model SurveyFormQuestion {
 
   @@index([formId])
   @@index([questionId])
+  @@index([tenantId])
   @@map("survey_form_questions")
 }
 
 model Device {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id          Int      @id @default(autoincrement())
   name        String   @db.VarChar(100)
   deviceType  String   @default("workstation") @map("device_type") @db.VarChar(20)
@@ -425,10 +505,12 @@ model Device {
   formResponses   FormResponse[]
   pendingSurveys  PendingSurvey[]
 
+  @@index([tenantId])
   @@map("devices")
 }
 
 model PendingSurvey {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id            Int      @id @default(autoincrement())
   deviceId      Int      @map("device_id")
   customerName  String?  @map("customer_name") @db.VarChar(255)
@@ -438,10 +520,12 @@ model PendingSurvey {
   device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([deviceId])
+  @@index([tenantId])
   @@map("pending_surveys")
 }
 
 model FormAssignment {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id         Int      @id @default(autoincrement())
   formId     Int      @map("form_id")
   deviceId   Int      @map("device_id")
@@ -452,16 +536,18 @@ model FormAssignment {
 
   @@index([formId])
   @@index([deviceId])
+  @@index([tenantId])
   @@map("form_assignments")
 }
 
 model FormResponse {
+  tenantId          String?   @map("tenant_id") @db.Uuid
   id             Int      @id @default(autoincrement())
   deviceId       Int?     @map("device_id")
   formId         Int?     @map("form_id")
   customerName   String?  @map("customer_name") @db.VarChar(255)
   customerPhone  String?  @map("customer_phone") @db.VarChar(20)
-  transactionId  String?  @unique @map("transaction_id") @db.VarChar(100)
+  transactionId  String?  @map("transaction_id") @db.VarChar(100)
   retailproId    String?  @map("retailpro_id")   @db.VarChar(100)
   answers        Json
   submittedAt    DateTime @default(now()) @map("submitted_at")
@@ -472,5 +558,7 @@ model FormResponse {
 
   @@index([deviceId])
   @@index([formId])
+  @@index([tenantId])
+  @@unique([tenantId, transactionId])
   @@map("form_responses")
 }

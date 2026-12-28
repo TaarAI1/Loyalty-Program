@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { requireTenantId } from '../tenant/tenant-context';
 
 @Injectable()
 export class DashboardService {
@@ -62,6 +63,7 @@ export class DashboardService {
       SELECT COALESCE(segment, 'new') as segment, COUNT(*)::int as count
       FROM customers
       WHERE is_active = true
+        AND tenant_id = ${requireTenantId()}::uuid
       GROUP BY segment
       ORDER BY count DESC
     `;
@@ -116,6 +118,7 @@ export class DashboardService {
         COUNT(*)::int as transactions
       FROM transactions
       WHERE transaction_date >= ${startDate}
+        AND tenant_id = ${requireTenantId()}::uuid
       GROUP BY DATE(transaction_date)
       ORDER BY date ASC
     `;

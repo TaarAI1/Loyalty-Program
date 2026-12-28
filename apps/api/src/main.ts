@@ -7,6 +7,8 @@ import fastifyCors from '@fastify/cors';
 import { AppModule } from './app.module';
 import { AuthService } from './auth/auth.service';
 import { SeedService } from './seed/seed.service';
+import { DEFAULT_TENANT_ID } from './tenant/tenant.constants';
+import { runWithTenant } from './tenant/tenant-context';
 
 // Fastify's fast-json-stringify can't handle BigInt (used by Prisma for @id autoincrement fields).
 // Teach the serializer to emit BigInt values as plain numbers.
@@ -56,7 +58,7 @@ async function bootstrap() {
 
   // Seed test customers & transactions if DB is empty
   const seedService = app.get(SeedService);
-  await seedService.seedIfEmpty();
+  await runWithTenant(DEFAULT_TENANT_ID, () => seedService.seedIfEmpty());
 
   const logger = app.get(Logger);
   logger.log(`🚀 API running on port ${port}`, 'Bootstrap');

@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { formatPhoneNumber } from '@loyalty/shared';
+import { requireTenantId } from '../tenant/tenant-context';
 
 @Injectable()
 export class NotificationsService {
@@ -98,6 +99,7 @@ export class NotificationsService {
       SELECT channel, status, COUNT(*)::text as count
       FROM notification_logs
       WHERE sent_at >= NOW() - INTERVAL '7 days'
+        AND tenant_id = ${requireTenantId()}::uuid
       GROUP BY channel, status
       ORDER BY channel, status
     `;
