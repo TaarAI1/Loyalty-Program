@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 export type Portal = 'admin' | 'client';
@@ -34,6 +35,7 @@ function applyTenantHeader(tenantId: string | null) {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -78,8 +80,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem('loyalty_tenant_id');
     localStorage.removeItem('loyalty_tenant_name');
     applyTenantHeader(null);
+    queryClient.clear();
     return authUser;
-  }, []);
+  }, [queryClient]);
 
   const selectTenant = useCallback((tenantId: string, tenantName: string) => {
     setActiveTenantId(tenantId);
@@ -87,7 +90,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('loyalty_tenant_id', tenantId);
     localStorage.setItem('loyalty_tenant_name', tenantName);
     applyTenantHeader(tenantId);
-  }, []);
+    queryClient.clear();
+  }, [queryClient]);
 
   const logout = useCallback(() => {
     setToken(null);
@@ -101,8 +105,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem('loyalty_tenant_name');
     delete api.defaults.headers.common['Authorization'];
     applyTenantHeader(null);
+    queryClient.clear();
     setPortal(null);
-  }, []);
+  }, [queryClient]);
 
   return (
     <AuthContext.Provider value={{ user, token, isLoading, portal, activeTenantId, activeTenantName, login, logout, selectTenant }}>

@@ -51,7 +51,7 @@ export class ForensicAlertJob {
           ARRAY_AGG(DISTINCT t.store) FILTER (WHERE t.store IS NOT NULL) AS stores,
           SUM(t.sale_amount)::float                                      AS total_amount
         FROM transactions t
-        JOIN customers c ON c.id = t.customer_id
+        JOIN customers c ON c.id = t.customer_id AND c.tenant_id = ${requireTenantId()}::uuid
         WHERE t.tenant_id = ${requireTenantId()}::uuid
           AND t.transaction_date >= NOW() - ${WINDOW}::interval
         GROUP BY c.country_code, c.mobile_number, c.name

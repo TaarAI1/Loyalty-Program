@@ -12,7 +12,9 @@ api.interceptors.response.use(
   (err) => {
     const message =
       err.response?.data?.message ?? err.response?.data?.error ?? err.message ?? 'Request failed';
-    if (err.response?.status === 401 && typeof window !== 'undefined') {
+    const requestUrl = String(err.config?.url ?? '');
+    const isLoginRequest = requestUrl.includes('/auth/login');
+    if (err.response?.status === 401 && typeof window !== 'undefined' && !isLoginRequest) {
       localStorage.removeItem('loyalty_token');
       localStorage.removeItem('loyalty_user');
       localStorage.removeItem('loyalty_portal');

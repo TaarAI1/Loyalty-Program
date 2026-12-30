@@ -1,21 +1,18 @@
-import { Processor, Process } from '@nestjs/bull';
-import { Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Job } from 'bull';
 import { WhatsAppService } from '../services/whatsapp.service';
 import { WhatsAppJobPayload } from '@loyalty/shared';
-import { QUEUE_WHATSAPP } from './queue.constants';
 import { DEFAULT_TENANT_ID, runWithTenant } from '../tenant/tenant-context';
 
-@Processor(QUEUE_WHATSAPP)
+@Injectable()
 export class WhatsAppProcessor {
   private readonly logger = new Logger(WhatsAppProcessor.name);
 
   constructor(private readonly whatsappService: WhatsAppService) {}
 
-  @Process('send')
   async handleSend(job: Job<WhatsAppJobPayload>) {
     this.logger.log(
-      { jobId: job.id, to: job.data.to, template: job.data.templateName, attemptsMade: job.attemptsMade },
+      { jobId: job.id, to: job.data.to, template: job.data.templateName, attemptsMade: job.attemptsMade, tenantId: job.data.tenantId },
       'Processing WhatsApp job',
     );
 

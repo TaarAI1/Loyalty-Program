@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConfigurationService } from '../configuration/configuration.service';
 import {
@@ -79,7 +79,7 @@ export class PointsService {
   }): Promise<ProcessTransactionResult> {
     const { retailproTransactionId, custSid, customerMobile, customerName, saleAmount, grossAmount, netAmount, taxAmount, redeemPoints = 0, countryCode = '92' } = params;
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.runLockedTransaction(retailproTransactionId, async (tx) => {
       // Look up customer: prefer cust_sid (retailproId) for accuracy, fall back to mobile
       let customer = custSid
         ? await tx.customer.findFirst({
@@ -437,7 +437,7 @@ export class PointsService {
       throw new BadRequestException('Return amount must be greater than zero.');
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.runLockedTransaction(retailproTransactionId, async (tx) => {
       const customer = custSid
         ? await tx.customer.findFirst({
             where: {
@@ -699,6 +699,58 @@ export class PointsService {
     });
 
     return { success: true, newBalance: result };
+  }
+
+  private duplicateTransactionError(retailproTransactionId: string) {
+    return new ConflictException(
+      `Transaction ID "${retailproTransactionId}" already exists. Each transaction must have a unique ID.`,
+    );
+  }
+
+  private isRetailProDuplicate(err: unknown): boolean {
+    if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') {
+      return false;
+    }
+    const target = err.meta?.['target'];
+    const fields = Array.isArray(target) ? target.join(',') : String(target ?? '');
+    return fields.includes('retailpro_transaction_id') || fields.includes('retailproTransactionId');
+  }
+
+  private async lockAndRejectDuplicate(
+    tx: Prisma.TransactionClient,
+    retailproTransactionId: string,
+  ): Promise<void> {
+    const lockKey = `${requireTenantId()}:${retailproTransactionId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+    const existing = await tx.transaction.findFirst({
+      where: { retailproTransactionId },
+      select: { id: true },
+    });
+    if (existing) {
+      this.logger.warn({ transaction_id: retailproTransactionId }, 'Duplicate transaction_id rejected');
+      throw this.duplicateTransactionError(retailproTransactionId);
+    }
+  }
+
+  private async runLockedTransaction<T>(
+    retailproTransactionId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.lockAndRejectDuplicate(tx, retailproTransactionId);
+          return fn(tx);
+        },
+        { maxWait: 10_000, timeout: 20_000 },
+      );
+    } catch (err) {
+      if (this.isRetailProDuplicate(err)) {
+        this.logger.warn({ transaction_id: retailproTransactionId }, 'Duplicate transaction_id rejected by unique constraint');
+        throw this.duplicateTransactionError(retailproTransactionId);
+      }
+      throw err;
+    }
   }
 
   /**

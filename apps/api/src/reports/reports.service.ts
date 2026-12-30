@@ -130,7 +130,7 @@ export class ReportsService {
         c.name as customer_name,
         t.sale_amount as net_sale
       FROM transactions t
-      JOIN customers c ON c.id = t.customer_id
+      JOIN customers c ON c.id = t.customer_id AND c.tenant_id = ${requireTenantId()}::uuid
       WHERE 
         t.tenant_id = ${requireTenantId()}::uuid
         AND t.transaction_date BETWEEN ${startDate} AND ${endDate}
@@ -231,7 +231,7 @@ export class ReportsService {
         SUM(t.points_earned)::int as rewards_earned,
         SUM(t.points_redeemed)::int as loyalty_redemption
       FROM transactions t
-      JOIN customers c ON c.id = t.customer_id
+      JOIN customers c ON c.id = t.customer_id AND c.tenant_id = ${requireTenantId()}::uuid
       WHERE t.tenant_id = ${requireTenantId()}::uuid
         AND t.transaction_date BETWEEN ${startDate} AND ${endDate}
         ${region ? Prisma.sql`AND t.region = ${region}` : Prisma.empty}
@@ -280,16 +280,19 @@ export class ReportsService {
             SELECT COALESCE(SUM(t.points_earned), 0)::int
             FROM transactions t
             WHERE t.customer_id = c.id
+              AND t.tenant_id = ${requireTenantId()}::uuid
           ) AS total_earning,
           (
             SELECT COALESCE(SUM(t.points_redeemed), 0)::int
             FROM transactions t
             WHERE t.customer_id = c.id
+              AND t.tenant_id = ${requireTenantId()}::uuid
           ) AS redemption,
           (
             SELECT COALESCE(SUM(t.points_earned - t.points_redeemed), 0)::int
             FROM transactions t
             WHERE t.customer_id = c.id
+              AND t.tenant_id = ${requireTenantId()}::uuid
           ) AS available_reward,
           CASE WHEN fa.email_sent = true THEN 'Suspicious' ELSE 'Active' END AS status,
           fa.alert_date AS action_date
@@ -309,6 +312,7 @@ export class ReportsService {
             ? Prisma.sql`AND EXISTS (
                 SELECT 1 FROM transactions t
                 WHERE t.customer_id = c.id
+                  AND t.tenant_id = ${requireTenantId()}::uuid
                   AND t.region = ${region}
                   AND t.transaction_date >= fa.first_transaction_date
                   AND t.transaction_date <= fa.last_transaction_date

@@ -49,7 +49,8 @@ export class WebhooksService {
     const transactionId = dto.transaction_id ?? crypto.randomUUID();
     const transactionType = dto.transaction_type ?? 'sale';
 
-    // Check for duplicate transaction_id — skip check for auto-generated UUIDs
+    // Fast-path duplicate check. The sale/return write path also takes a tenant-scoped
+    // advisory lock and treats a unique-constraint hit as the same duplicate error.
     if (dto.transaction_id) {
       const existing = await this.prisma.transaction.findFirst({
         where: { retailproTransactionId: transactionId },

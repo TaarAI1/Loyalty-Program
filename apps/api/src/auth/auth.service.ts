@@ -36,7 +36,7 @@ export class AuthService {
       throw new UnauthorizedException('This account cannot sign in to the admin portal');
     }
     if (portal === 'client' && user.role === PLATFORM_ADMIN_ROLE) {
-      throw new UnauthorizedException('Platform users must sign in at the admin portal');
+      throw new UnauthorizedException('User not found');
     }
     if (user.tenant && !isTenantOperational(user.tenant)) {
       throw new UnauthorizedException('This client account is inactive');

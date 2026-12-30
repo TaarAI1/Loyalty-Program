@@ -1,21 +1,18 @@
-import { Processor, Process } from '@nestjs/bull';
-import { Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Job } from 'bull';
 import { SmsService } from '../services/sms.service';
 import { SMSJobPayload } from '@loyalty/shared';
-import { QUEUE_SMS } from './queue.constants';
 import { DEFAULT_TENANT_ID, runWithTenant } from '../tenant/tenant-context';
 
-@Processor(QUEUE_SMS)
+@Injectable()
 export class SmsProcessor {
   private readonly logger = new Logger(SmsProcessor.name);
 
   constructor(private readonly smsService: SmsService) {}
 
-  @Process('send')
   async handleSend(job: Job<SMSJobPayload>) {
     this.logger.log(
-      { jobId: job.id, to: job.data.to, attemptsMade: job.attemptsMade },
+      { jobId: job.id, to: job.data.to, attemptsMade: job.attemptsMade, tenantId: job.data.tenantId },
       'Processing SMS job',
     );
 

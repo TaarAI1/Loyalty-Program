@@ -989,7 +989,7 @@ export class ConfigurationService {
         ARRAY_AGG(DISTINCT t.store) FILTER (WHERE t.store IS NOT NULL) as stores,
         SUM(t.sale_amount)::float as total_amount
       FROM transactions t
-      JOIN customers c ON c.id = t.customer_id
+      JOIN customers c ON c.id = t.customer_id AND c.tenant_id = ${requireTenantId()}::uuid
       WHERE t.tenant_id = ${requireTenantId()}::uuid
         AND t.transaction_date >= NOW() - INTERVAL '3 days'
       GROUP BY c.country_code, c.mobile_number, c.name

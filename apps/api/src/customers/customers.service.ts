@@ -499,6 +499,7 @@ export class CustomersService {
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${id}::uuid
         AND t.tenant_id = ${requireTenantId()}::uuid
+        AND (ti.tenant_id = ${requireTenantId()}::uuid OR ti.tenant_id IS NULL)
         AND ti.dcs IS NOT NULL
         AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL
@@ -735,6 +736,7 @@ export class CustomersService {
       CROSS JOIN jsonb_array_elements(ti.dcs) AS dcs_item
       WHERE t.customer_id = ${customerId}::uuid
         AND t.tenant_id = ${requireTenantId()}::uuid
+        AND (ti.tenant_id = ${requireTenantId()}::uuid OR ti.tenant_id IS NULL)
         AND ti.dcs IS NOT NULL
         AND jsonb_typeof(ti.dcs) = 'array'
         AND dcs_item->>'dscname' IS NOT NULL
