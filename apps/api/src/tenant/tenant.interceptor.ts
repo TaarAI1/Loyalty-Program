@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { DEFAULT_TENANT_ID, PLATFORM_ADMIN_ROLE, TENANT_HEADER } from './tenant.constants';
 import { runWithBypass, tenantAls } from './tenant-context';
+import { isTenantOperational } from './tenant-license';
 import { verifySurveySignature } from './survey-token';
 
 @Injectable()
@@ -42,13 +43,14 @@ export class TenantInterceptor implements NestInterceptor {
     if (user?.role === PLATFORM_ADMIN_ROLE) {
       const header = headerValue(req.headers?.[TENANT_HEADER]);
       if (header) {
-        await this.assertTenant(header);
+        await this.assertTenantExists(header);
         return { tenantId: header, bypass: false, role: user.role };
       }
       return { tenantId: null, bypass: true, role: user.role };
     }
 
     if (user?.tenantId) {
+      await this.assertTenant(user.tenantId);
       return { tenantId: user.tenantId, bypass: false, role: user.role };
     }
 
@@ -138,11 +140,23 @@ export class TenantInterceptor implements NestInterceptor {
     return null;
   }
 
+  private async assertTenantExists(tenantId: string) {
+    const tenant = await runWithBypass(() =>
+      this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } }),
+    );
+    if (!tenant) {
+      throw new ForbiddenException('Client is inactive or not found');
+    }
+  }
+
   private async assertTenant(tenantId: string) {
     const tenant = await runWithBypass(() =>
-      this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, status: true } }),
+      this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { id: true, status: true, licenseStartsAt: true, licenseEndsAt: true },
+      }),
     );
-    if (!tenant || tenant.status !== 'active') {
+    if (!isTenantOperational(tenant)) {
       throw new ForbiddenException('Client is inactive or not found');
     }
   }

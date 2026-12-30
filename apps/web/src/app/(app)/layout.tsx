@@ -1,26 +1,25 @@
 'use client';
 
 import { useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { useAuth } from '@/contexts/AuthContext';
 import { Loader2 } from 'lucide-react';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, isLoading, activeTenantId } = useAuth();
+  const { user, isLoading } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
 
   useEffect(() => {
     if (!isLoading && !user) {
       router.replace('/login');
       return;
     }
-    if (!isLoading && user?.role === 'platform_admin' && !activeTenantId && pathname !== '/clients') {
-      router.replace('/clients');
+    if (!isLoading && user?.role === 'platform_admin') {
+      router.replace('/admin/clients');
     }
-  }, [user, isLoading, router, activeTenantId, pathname]);
+  }, [user, isLoading, router]);
 
   if (isLoading) {
     return (
@@ -30,7 +29,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) return null;
+  if (!user || user.role === 'platform_admin') return null;
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#F8F8F8]">

@@ -119,7 +119,7 @@ export function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [overHero, setOverHero] = useState(true);
   const heroRef = useRef<HTMLElement | null>(null);
-  const primaryHref = user ? '/dashboard' : '/login';
+  const primaryHref = user ? (user.role === 'platform_admin' ? '/admin/clients' : '/dashboard') : '/login';
   const primaryLabel = user ? 'Open dashboard' : 'Login';
 
   useEffect(() => {

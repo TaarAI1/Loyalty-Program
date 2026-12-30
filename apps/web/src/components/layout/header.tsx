@@ -15,7 +15,6 @@ const titles: Record<string, string> = {
   '/segments':      'Segments',
   '/forms':         'Forms',
   '/feedback':      'Feedback',
-  '/clients':       'Clients',
 };
 
 export function Header() {

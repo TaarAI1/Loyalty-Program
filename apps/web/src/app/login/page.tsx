@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Eye, EyeOff, Loader2, ArrowRight } from 'lucide-react';
@@ -10,19 +10,24 @@ import { useAuth } from '@/contexts/AuthContext';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, user, isLoading } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (isLoading || !user) return;
+    router.replace(user.role === 'platform_admin' ? '/admin/clients' : '/dashboard');
+  }, [user, isLoading, router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!username.trim() || !password.trim()) return;
     setLoading(true);
     try {
-      const authUser = await login(username.trim(), password);
-      router.push(authUser.role === 'platform_admin' ? '/clients' : '/dashboard');
+      await login(username.trim(), password, 'client');
+      router.push('/dashboard');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Login failed');
     } finally {

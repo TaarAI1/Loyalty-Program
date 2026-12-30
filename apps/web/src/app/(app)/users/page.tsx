@@ -41,7 +41,7 @@ export default function UsersPage() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (user && user.role !== 'admin' && user.role !== 'platform_admin') router.replace('/dashboard');
+    if (user && user.role !== 'admin') router.replace('/dashboard');
   }, [user, router]);
 
   const [showForm, setShowForm] = useState(false);

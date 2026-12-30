@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard, Users, Settings, BarChart3, Bell,
-  UserCog, LogOut, ChevronLeft, ChevronRight, Filter, ClipboardList, MessageSquare, Building2,
+  UserCog, LogOut, ChevronLeft, ChevronRight, Filter, ClipboardList, MessageSquare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useState } from 'react';
@@ -32,9 +32,8 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
 
   const navItems = [
-    ...(user?.role === 'platform_admin' ? [{ href: '/clients', label: 'Clients', icon: Building2 }] : []),
     ...baseNavItems,
-    ...(user?.role === 'admin' || user?.role === 'platform_admin' ? adminNavItems : []),
+    ...(user?.role === 'admin' ? adminNavItems : []),
   ];
 
   function handleLogout() { logout(); router.push('/'); }

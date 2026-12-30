@@ -15,7 +15,8 @@ api.interceptors.response.use(
     if (err.response?.status === 401 && typeof window !== 'undefined') {
       localStorage.removeItem('loyalty_token');
       localStorage.removeItem('loyalty_user');
-      window.location.href = '/login';
+      localStorage.removeItem('loyalty_portal');
+      window.location.href = window.location.pathname.startsWith('/admin') ? '/admin/login' : '/login';
     }
     return Promise.reject(new Error(Array.isArray(message) ? message.join(', ') : message));
   },
@@ -131,6 +132,41 @@ export const segmentsApi = {
     api.get('/segments/customers', { params }).then((r) => r.data),
   recalculate: () =>
     api.post('/segments/recalculate').then((r) => r.data) as Promise<{ updated: number }>,
+};
+
+export const tenantsApi = {
+  getAll: () => api.get('/tenants').then((r) => r.data),
+  getOne: (id: string) => api.get(`/tenants/${id}`).then((r) => r.data),
+  create: (data: {
+    name: string;
+    slug: string;
+    adminUsername: string;
+    adminPassword: string;
+    licenseStartsAt?: string;
+    licenseEndsAt?: string;
+  }) => api.post('/tenants', data).then((r) => r.data),
+  update: (id: string, data: {
+    name?: string;
+    status?: string;
+    licenseStartsAt?: string;
+    licenseEndsAt?: string;
+  }) => api.patch(`/tenants/${id}`, data).then((r) => r.data),
+};
+
+export const platformUsersApi = {
+  getAll: () => api.get('/platform-users').then((r) => r.data),
+  getOne: (id: number) =>
+    api.get(`/platform-users/${id}`).then((r) => r.data) as Promise<{
+      id: number;
+      username: string;
+      role: string;
+      password: string;
+    }>,
+  create: (data: { username: string; password: string }) =>
+    api.post('/platform-users', data).then((r) => r.data),
+  update: (id: number, data: { username?: string; password?: string; isActive?: boolean }) =>
+    api.patch(`/platform-users/${id}`, data).then((r) => r.data),
+  remove: (id: number) => api.delete(`/platform-users/${id}`).then((r) => r.data),
 };
 
 // Users

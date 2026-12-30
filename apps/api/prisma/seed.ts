@@ -9,7 +9,14 @@ async function main() {
   await prisma.tenant.upsert({
     where: { id: TENANT_ID },
     update: {},
-    create: { id: TENANT_ID, name: 'Default Client', slug: 'default', status: 'active' },
+    create: {
+      id: TENANT_ID,
+      name: 'Default Client',
+      slug: 'default',
+      status: 'active',
+      licenseStartsAt: new Date(),
+      licenseEndsAt: new Date(new Date().setFullYear(new Date().getFullYear() + 1)),
+    },
   });
 
   // Default loyalty tiers

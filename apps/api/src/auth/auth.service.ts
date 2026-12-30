@@ -9,6 +9,7 @@ import {
   PLATFORM_ADMIN_ROLE,
 } from '../tenant/tenant.constants';
 import { runWithBypass } from '../tenant/tenant-context';
+import { defaultLicenseWindow, isTenantOperational } from '../tenant/tenant-license';
 
 @Injectable()
 export class AuthService {
@@ -17,20 +18,29 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
-  async login(username: string, password: string) {
+  async login(username: string, password: string, portal: 'admin' | 'client' = 'client') {
     const user = await runWithBypass(() =>
       this.prisma.user.findUnique({
         where: { username },
-        include: { tenant: { select: { id: true, name: true, slug: true, status: true } } },
+        include: {
+          tenant: { select: { id: true, name: true, slug: true, status: true, licenseStartsAt: true, licenseEndsAt: true } },
+        },
       }),
     );
     if (!user || !user.isActive) throw new UnauthorizedException('Invalid credentials');
-    if (user.tenant && user.tenant.status !== 'active') {
-      throw new UnauthorizedException('This client account is suspended');
-    }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) throw new UnauthorizedException('Invalid credentials');
+
+    if (portal === 'admin' && user.role !== PLATFORM_ADMIN_ROLE) {
+      throw new UnauthorizedException('This account cannot sign in to the admin portal');
+    }
+    if (portal === 'client' && user.role === PLATFORM_ADMIN_ROLE) {
+      throw new UnauthorizedException('Platform users must sign in at the admin portal');
+    }
+    if (user.tenant && !isTenantOperational(user.tenant)) {
+      throw new UnauthorizedException('This client account is inactive');
+    }
 
     const payload = {
       sub: user.id,
@@ -62,6 +72,7 @@ export class AuthService {
           name: DEFAULT_TENANT_NAME,
           slug: DEFAULT_TENANT_SLUG,
           status: 'active',
+          ...defaultLicenseWindow(),
         },
       });
 

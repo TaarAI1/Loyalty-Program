@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsDateString, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { Roles } from '../auth/roles.decorator';
 import { PLATFORM_ADMIN_ROLE } from './tenant.constants';
 import { TenantsService } from './tenants.service';
@@ -9,11 +9,15 @@ class CreateTenantDto {
   @IsString() slug!: string;
   @IsString() adminUsername!: string;
   @IsString() @MinLength(6) adminPassword!: string;
+  @IsOptional() @IsDateString() licenseStartsAt?: string;
+  @IsOptional() @IsDateString() licenseEndsAt?: string;
 }
 
 class UpdateTenantDto {
   @IsOptional() @IsString() name?: string;
-  @IsOptional() @IsIn(['active', 'suspended']) status?: string;
+  @IsOptional() @IsIn(['active', 'inactive', 'suspended']) status?: string;
+  @IsOptional() @IsDateString() licenseStartsAt?: string;
+  @IsOptional() @IsDateString() licenseEndsAt?: string;
 }
 
 class CreateApiKeyDto {
@@ -35,11 +39,6 @@ export class TenantsController {
     return this.tenants.create(dto);
   }
 
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateTenantDto) {
-    return this.tenants.update(id, dto);
-  }
-
   @Get(':id/api-keys')
   listKeys(@Param('id') id: string) {
     return this.tenants.listApiKeys(id);
@@ -53,5 +52,15 @@ export class TenantsController {
   @Post(':id/api-keys/:keyId/revoke')
   revokeKey(@Param('id') id: string, @Param('keyId') keyId: string) {
     return this.tenants.revokeApiKey(id, keyId);
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.tenants.findOne(id);
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() dto: UpdateTenantDto) {
+    return this.tenants.update(id, dto);
   }
 }

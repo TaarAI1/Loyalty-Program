@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { api } from '@/lib/api';
 
+export type Portal = 'admin' | 'client';
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -18,7 +20,8 @@ interface AuthContextType {
   isLoading: boolean;
   activeTenantId: string | null;
   activeTenantName: string | null;
-  login: (username: string, password: string) => Promise<AuthUser>;
+  portal: Portal | null;
+  login: (username: string, password: string, portal?: Portal) => Promise<AuthUser>;
   logout: () => void;
   selectTenant: (tenantId: string, tenantName: string) => void;
 }
@@ -36,12 +39,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [activeTenantName, setActiveTenantName] = useState<string | null>(null);
+  const [portal, setPortal] = useState<Portal | null>(null);
 
   useEffect(() => {
     const stored = typeof window !== 'undefined' ? localStorage.getItem('loyalty_token') : null;
     const storedUser = typeof window !== 'undefined' ? localStorage.getItem('loyalty_user') : null;
     const storedTenant = typeof window !== 'undefined' ? localStorage.getItem('loyalty_tenant_id') : null;
     const storedTenantName = typeof window !== 'undefined' ? localStorage.getItem('loyalty_tenant_name') : null;
+    const storedPortal = typeof window !== 'undefined' ? localStorage.getItem('loyalty_portal') : null;
     if (stored && storedUser) {
       const parsed = JSON.parse(storedUser) as AuthUser;
       setToken(stored);
@@ -52,29 +57,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setActiveTenantId(tenantId);
       setActiveTenantName(tenantName);
       applyTenantHeader(parsed.role === 'platform_admin' ? tenantId : null);
+      const restoredPortal: Portal = parsed.role === 'platform_admin' ? 'admin' : 'client';
+      setPortal(storedPortal === 'admin' || storedPortal === 'client' ? storedPortal : restoredPortal);
     }
     setIsLoading(false);
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await api.post('/auth/login', { username, password });
+  const login = useCallback(async (username: string, password: string, portal: Portal = 'client') => {
+    const res = await api.post('/auth/login', { username, password, portal });
     const { access_token, user: authUser } = res.data as { access_token: string; user: AuthUser };
     setToken(access_token);
     setUser(authUser);
     localStorage.setItem('loyalty_token', access_token);
     localStorage.setItem('loyalty_user', JSON.stringify(authUser));
+    localStorage.setItem('loyalty_portal', portal);
     api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
-    if (authUser.role !== 'platform_admin') {
-      setActiveTenantId(authUser.tenantId ?? null);
-      setActiveTenantName(authUser.tenantName ?? null);
-      applyTenantHeader(null);
-    } else {
-      setActiveTenantId(null);
-      setActiveTenantName(null);
-      localStorage.removeItem('loyalty_tenant_id');
-      localStorage.removeItem('loyalty_tenant_name');
-      applyTenantHeader(null);
-    }
+    setPortal(portal);
+    setActiveTenantId(authUser.role === 'platform_admin' ? null : authUser.tenantId ?? null);
+    setActiveTenantName(authUser.role === 'platform_admin' ? null : authUser.tenantName ?? null);
+    localStorage.removeItem('loyalty_tenant_id');
+    localStorage.removeItem('loyalty_tenant_name');
+    applyTenantHeader(null);
     return authUser;
   }, []);
 
@@ -93,14 +96,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setActiveTenantName(null);
     localStorage.removeItem('loyalty_token');
     localStorage.removeItem('loyalty_user');
+    localStorage.removeItem('loyalty_portal');
     localStorage.removeItem('loyalty_tenant_id');
     localStorage.removeItem('loyalty_tenant_name');
     delete api.defaults.headers.common['Authorization'];
     applyTenantHeader(null);
+    setPortal(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, activeTenantId, activeTenantName, login, logout, selectTenant }}>
+    <AuthContext.Provider value={{ user, token, isLoading, portal, activeTenantId, activeTenantName, login, logout, selectTenant }}>
       {children}
     </AuthContext.Provider>
   );
