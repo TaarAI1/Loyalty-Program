@@ -28,10 +28,15 @@ export function isTenantBypassed(): boolean {
   return tenantAls.getStore()?.bypass === true;
 }
 
-export function runWithTenant<T>(tenantId: string, fn: () => T, role?: string): T {
-  return tenantAls.run({ tenantId, bypass: false, role }, fn);
+export function runWithTenant<T>(
+  tenantId: string,
+  fn: () => T | Promise<T>,
+  role?: string,
+): Promise<T> {
+  // Await inside ALS. Prisma promises are lazy and otherwise execute after run() ends.
+  return tenantAls.run({ tenantId, bypass: false, role }, async () => await fn());
 }
 
-export function runWithBypass<T>(fn: () => T): T {
-  return tenantAls.run({ tenantId: null, bypass: true }, fn);
+export function runWithBypass<T>(fn: () => T | Promise<T>): Promise<T> {
+  return tenantAls.run({ tenantId: null, bypass: true }, async () => await fn());
 }

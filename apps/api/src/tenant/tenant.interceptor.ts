@@ -21,9 +21,10 @@ export class TenantInterceptor implements NestInterceptor {
     return new Observable((subscriber) => {
       this.resolve(req)
         .then((store) => {
-          tenantAls.run(store, () => {
-            next.handle().subscribe(subscriber);
-          });
+          // Bind tenant context to the rest of this request. Prisma executes lazily,
+          // so a short-lived ALS.run() around subscribe() can drop the store.
+          tenantAls.enterWith(store);
+          next.handle().subscribe(subscriber);
         })
         .catch((err) => subscriber.error(err));
     });

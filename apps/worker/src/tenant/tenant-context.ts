@@ -27,12 +27,12 @@ export function isTenantBypassed(): boolean {
   return tenantAls.getStore()?.bypass === true;
 }
 
-export function runWithTenant<T>(tenantId: string, fn: () => T): T {
-  return tenantAls.run({ tenantId, bypass: false }, fn);
+export function runWithTenant<T>(tenantId: string, fn: () => T | Promise<T>): Promise<T> {
+  return tenantAls.run({ tenantId, bypass: false }, async () => await fn());
 }
 
-export function runWithBypass<T>(fn: () => T): T {
-  return tenantAls.run({ tenantId: null, bypass: true }, fn);
+export function runWithBypass<T>(fn: () => T | Promise<T>): Promise<T> {
+  return tenantAls.run({ tenantId: null, bypass: true }, async () => await fn());
 }
 
 export const DEFAULT_TENANT_ID = '00000000-0000-4000-8000-000000000001';
